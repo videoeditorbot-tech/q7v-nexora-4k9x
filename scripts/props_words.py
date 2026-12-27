@@ -25,7 +25,7 @@ dress:فستان|socks:شراب,شرابات|receipt:فاتورة,الفاتور
 cart:عربية الخضار,عربية كارو|truck:عربية نقل,لوري|train:قطر,القطر,قطار|boat:مركب,فلوكة
 plane:طيارة,طائرة|tuktuk:توكتوك
 chicken:فرخة,فراخ,دجاجة|sheep:خروف|goat:معزة,عنزة|cow:بقرة|camel:جمل|donkey:حمار|horse:حصان
-tap:حنفية,الحنفية,حنفيات|duck:بطة,بط|rabbit:أرنب|cat:قطة,قط
+bucket:جردل|towel:فوطة|soap:صابونة,صابون|toothbrush:فرشة سنان|toothpaste:معجون سنان|heater:سخان|aircon:تكييف|charger:شاحن|plug:فيشة,بريزة|remote:ريموت|candle:شمعة|trashcan:زبالة,صفيحة الزبالة|jar:برطمان|lunchbox:لانش بوكس,علبة الأكل|chocolate:شوكولاتة|chips:شيبسي|icecream:آيس كريم,جيلاتي|sandwich:ساندوتش,سندوتش|candy:بونبون,حلويات|kite:طيارة ورق|tap:حنفية,الحنفية,حنفيات|duck:بطة,بط|rabbit:أرنب|cat:قطة,قط
 """
 
 
