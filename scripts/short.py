@@ -51,6 +51,15 @@ def write_script(history: list, lib: dict) -> dict:
             cast = [[c["name"], c.get("pose", "idle")] for c in s.get("chars") or [] if c.get("name") in chars][:2]
             prop = prop_for(text, lib["props"])
             shots.append({"text": text, "bg": bg, "chars": cast, "prop": prop})
+        if len(shots) < 5:
+            raise ValueError("need at least 5 shots")
+        if len(shots[0]["text"].split()) > 7:
+            raise ValueError("the opening sentence is too long")
+        if "؟" not in shots[-1]["text"] and "?" not in shots[-1]["text"]:
+            raise ValueError("the Short must end with a question")
+        for s in shots:
+            if "الحمام" in s["text"] and "bathroom" in lib["backgrounds"]:
+                s["bg"] = "bathroom"
         words = sum(len(s["text"].split()) for s in shots)
         if not 35 <= words <= 75:  # about 20 to 30 seconds
             raise ValueError(f"short script has {words} words")
@@ -62,7 +71,12 @@ def write_script(history: list, lib: dict) -> dict:
     prompt = f"""اكتب فيديو يوتيوب شورت كرتون بالعامية المصرية، نوعه "{kind}"، عن المال أو مهارات الحياة اليومية.
 {CONTENT_RULES}
 ممنوع تكرار: {history[-40:]}
-من 45 لـ 60 كلمة بالظبط، 4 لقطات. ابدأ بأغرب معلومة أو موقف على طول من غير أي تمهيد، وآخر جملة سؤال قصير للمشاهدين.
+من 45 لـ 60 كلمة، 6 لقطات قصيرة.
+اللقطة 1: خطاف من 3 لـ 6 كلمات بس، يصدم أو يثير الفضول على طول، من غير مقدمة.
+اللقطة 2 أو 3 بالكتير: اكشف الإجابة أو المفاجأة (خلال أول 7 ثواني).
+اللقطات 4 و5: معلومة زيادة أو نتيجة غير متوقعة (صحيحة، من غير أرقام مخترعة).
+اللقطة 6: سؤال محدد للمشاهد يرد عليه في التعليقات، مش نصيحة عامة.
+الخلفية تبقى مناسبة للكلام (الحنفية في bathroom أو kitchen).
 غير تعبير الشخصية (pose) في كل لقطة. جمل عامية سليمة ومفهومة.
 ممنوع تذكر معلومة تاريخية أو أصل كلمة إلا لو مشهورة ومؤكدة.
 backgrounds={list(lib['backgrounds'])}
@@ -115,12 +129,6 @@ def render(script: dict, lib: dict) -> None:
                 im = cutout(drawing, person_height(name, 520))
                 cx = W * ((0.73, 0.27)[i] if two else 0.5)
                 frame.paste(im, (round(cx - im.width / 2), H - im.height - 40), im)
-            words = parts[min(len(parts) - 1, int(t * len(parts)))]
-            # three fixed bands, so nothing covers a face: text, then the object, then people
-            if n == 0 and sec < 2.0:
-                frame.paste(hook, ((W - hook.width) // 2, 90), hook)
-            else:
-                frame.paste(words, ((W - words.width) // 2, 150), words)
             if shot["prop"]:
                 pop = min(1.0, max(0.0, (sec - 0.3) / 0.25))
                 if pop:
@@ -128,6 +136,14 @@ def render(script: dict, lib: dict) -> None:
                     fit = min(1.0, 420 / base.width) * (0.7 + 0.3 * pop)
                     im = base.resize((max(1, round(base.width * fit)), max(1, round(base.height * fit))))
                     frame.paste(im, (round(W / 2 - im.width / 2), round(480 - im.height / 2)), im)
+            if count >= FPS * 3 and f >= count * 0.55:
+                frame = frame.resize((W, H), Image.Resampling.BICUBIC, box=(60, 100, 660, 100 + 600 * H / W))
+            words = parts[min(len(parts) - 1, int(t * len(parts)))]
+            # three fixed bands, so nothing covers a face: text, then the object, then people
+            if n == 0 and sec < 2.0:
+                frame.paste(hook, ((W - hook.width) // 2, 90), hook)
+            else:
+                frame.paste(words, ((W - words.width) // 2, 150), words)
             # a thin bar shows the Short is almost over, so people stay to the end
             ImageDraw.Draw(frame).rectangle([0, 0, W * (start + f + 1) / total, 9], fill=(255, 201, 40))
             proc.stdin.write(frame.tobytes())
