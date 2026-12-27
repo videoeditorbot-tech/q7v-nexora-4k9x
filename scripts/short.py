@@ -15,6 +15,7 @@ from cards import pick, title_layer
 from config import CAIRO, CHANNEL_NAME, TG_ASSETS_CHAT_ID
 from gemini import QuotaExhausted, ask_json, speak
 from guard import check_video, notify, preflight
+from props_words import prop_for
 from renderer import clean, cutout, lip_sync, person_height, volume
 from storyboard_gen import BANNED, CONTENT_RULES, library
 from tg_vault import BASE_URL, download_file_by_id, send_document, send_video
@@ -48,7 +49,7 @@ def write_script(history: list, lib: dict) -> dict:
                 continue
             bg = s.get("bg") if s.get("bg") in lib["backgrounds"] else random.choice(list(lib["backgrounds"]))
             cast = [[c["name"], c.get("pose", "idle")] for c in s.get("chars") or [] if c.get("name") in chars][:2]
-            prop = s.get("prop") if s.get("prop") in lib["props"] else None
+            prop = prop_for(text, lib["props"])
             shots.append({"text": text, "bg": bg, "chars": cast, "prop": prop})
         words = sum(len(s["text"].split()) for s in shots)
         if not 35 <= words <= 75:  # about 20 to 30 seconds
@@ -66,8 +67,8 @@ def write_script(history: list, lib: dict) -> dict:
 ممنوع تذكر معلومة تاريخية أو أصل كلمة إلا لو مشهورة ومؤكدة.
 backgrounds={list(lib['backgrounds'])}
 characters(name: poses)={chars}
-props={list(lib['props'])}
-ارجع JSON واحد: {{"topic": str, "title": str, "hook": "من 2 لـ 5 كلمات", "shots":[{{"text": str, "bg": str, "chars": [{{"name": str, "pose": str}}], "prop": str|null}}]}}"""
+كل شخصية ليها اسم ثابت: omar=عمر، gedo=جدو، teta=تيتا، yassin=ياسين، salma=سلمى، mona=منى، baba=عم أحمد.
+ارجع JSON واحد: {{"topic": str, "title": str, "hook": "من 2 لـ 5 كلمات", "shots":[{{"text": str, "bg": str, "chars": [{{"name": str, "pose": str}}]}}]}}"""
     return ask_json(prompt, check)
 
 
