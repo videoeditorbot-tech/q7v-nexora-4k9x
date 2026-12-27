@@ -8,11 +8,11 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "preview = مشهد واحد للتجربة ، full = حلقة كاملة ورفع"
+        description: "preview = مشهد واحد للتجربة ، full = حلقة كاملة ورفع ، redo = بديل لحلقة مسحتها النهارده"
         required: true
         default: "preview"
         type: choice
-        options: [preview, full]
+        options: [preview, full, redo]
 
 permissions:
   contents: read
