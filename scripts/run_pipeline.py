@@ -70,6 +70,8 @@ def make_voice(state, i, lib):
 def run(mode: str):
     lib = library()
     state = load_state()
+    if mode == "redo":  # you deleted the video yourself: forget today, keep the list of used topics
+        state, mode = {"step": "NEW", "history": state.get("history", [])}, "full"
     if state["step"] == "UPLOADING" and mode != "preview":
         # the last run stopped during the upload: uploading again could publish it twice
         notify("⚠️ الرفع اللي فات ماتأكدش. افتح YouTube Studio: لو الحلقة موجودة سيبها، "
@@ -129,7 +131,7 @@ def run(mode: str):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", choices=["preview", "full"], default="preview")
+    parser.add_argument("--mode", choices=["preview", "full", "redo"], default="preview")
     try:
         preflight()
         run(parser.parse_args().mode)
