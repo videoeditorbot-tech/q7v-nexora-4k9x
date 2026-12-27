@@ -7,11 +7,11 @@ from gemini import QuotaExhausted, speak
 from guard import chapters, check_video, notify, preflight
 from looks import look
 from renderer import Studio, volume
-from storyboard_gen import RULES, library, make_outline, write_scene
+from storyboard_gen import RULES, edit_episode, library, make_outline, write_scene
 from tg_vault import download_file_by_id, load_state, save_state, send_document, send_video
 from yt_upload import set_thumbnail, upload_scheduled_video
 
-MIN_SEC, MAX_SEC, MAX_SCENES = 11 * 60, 15 * 60, 14
+MIN_SEC, MAX_SEC = 270, 15 * 60  # better short and clear than long and repeated
 OUT = "/tmp/episode.mp4"
 THUMB = "/tmp/thumbnail.jpg"
 
@@ -30,14 +30,24 @@ def extras(state, lib):
     return None, outro  # no title card: the story starts in the first second
 
 
-def make_scene(state, i, lib):
-    """Script + voice for one scene, saved at once so a later run can resume."""
-    scene = state["scenes"][i]
-    if "shots" not in scene:
-        scene["shots"] = write_scene(state["outline"], scene["summary"], lib,
-                                     [s["text"] for done in state["scenes"][:i] for s in done.get("shots", [])],
-                                     "first" if i == 0 else "last" if i == len(state["scenes"]) - 1 else "")
+def write_scripts(state, lib, upto=None):
+    """The whole story first (saved scene by scene), then one editing pass, then the voice."""
+    scenes = state["scenes"]
+    for k, scene in enumerate(scenes[:upto]):
+        if "shots" not in scene:
+            earlier = [s["text"] for done in scenes[:k] for s in done["shots"]]
+            scene["shots"] = write_scene(state["outline"], k, lib, earlier)
+            save_state(state)
+    if upto is None and not state.get("edited"):
+        edit_episode([s for s in scenes if "audio" not in s], lib)
+        state["scenes"] = [s for s in scenes if s["shots"]]
+        state["edited"] = True
         save_state(state)
+
+
+def make_voice(state, i, lib):
+    """Voice for one scene, saved at once so a later run can resume."""
+    scene = state["scenes"][i]
     path = f"/tmp/scene_{scene['id']}.wav"
     if "audio" not in scene:
         speak(" ".join(s["text"] for s in scene["shots"]), path, look(state["outline"].get("format"))["voice"])
@@ -69,14 +79,15 @@ def run(mode: str):
         if state.get("published_on") == today_cairo_str() and mode != "preview":
             print("Today's episode is already uploaded.")
             return
-        outline = make_outline(state["history"])
+        outline = make_outline(state["history"], lib)
         state = {"step": "MAKING", "rules": RULES, "history": state["history"], "outline": outline,
                  "scenes": [{"id": i, "summary": s} for i, s in enumerate(outline["scenes"])]}
         save_state(state)
 
     if mode == "preview":  # first scene only, sent to the backup chat
         studio = Studio(lib, state["outline"].get("format", ""), len(state["scenes"]))
-        audio = make_scene(state, 0, lib)
+        write_scripts(state, lib, upto=1)
+        audio = make_voice(state, 0, lib)
         studio.add(state["scenes"][0]["shots"], audio)
         studio.join(OUT, *extras(state, lib))
         with open(THUMB, "rb") as f:
@@ -84,16 +95,11 @@ def run(mode: str):
         send_video(OUT, "تجربة: أول مشهد")
         return
 
-    i, studio = 0, Studio(lib, state["outline"].get("format", ""), len(state["scenes"]))
-    while i < len(state["scenes"]):
-        # if the episode is running short, add a new twist BEFORE the ending, never after it
-        spoken = sum(s.get("seconds", 0) for s in state["scenes"][:i])
-        if i == len(state["scenes"]) - 1 and spoken + 40 < MIN_SEC and len(state["scenes"]) < MAX_SCENES:
-            state["scenes"].insert(i, {"id": len(state["scenes"]),
-                                       "summary": "تطور جديد ومفاجئ في القصة، بمكان وموقف ما ظهروش قبل كده"})
-        audio = make_scene(state, i, lib)
+    write_scripts(state, lib)
+    studio = Studio(lib, state["outline"].get("format", ""), len(state["scenes"]))
+    for i in range(len(state["scenes"])):
+        audio = make_voice(state, i, lib)
         studio.add(state["scenes"][i]["shots"], audio)  # renders while we continue
-        i += 1
     while sum(s["seconds"] for s in state["scenes"]) > MAX_SEC:
         studio.drop(-2)  # keep the ending
         del state["scenes"][-2]
@@ -101,7 +107,7 @@ def run(mode: str):
     seconds = studio.join(OUT, *extras(state, lib))
     print(f"Video length: {seconds / 60:.1f} minutes")
     if seconds < MIN_SEC:
-        raise RuntimeError("Video is shorter than 11 minutes, not uploading")
+        raise RuntimeError("Video is shorter than 4.5 minutes, not uploading")
     o = state["outline"]
     check_video(OUT, MIN_SEC)
     send_video(OUT, o["title_ar"])  # before YouTube, so you get it even if the upload fails
