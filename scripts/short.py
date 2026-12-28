@@ -17,7 +17,7 @@ from gemini import QuotaExhausted, ask_json, speak
 from guard import check_video, notify, preflight
 from props_words import prop_for
 from renderer import clean, cutout, lip_sync, person_height, volume
-from storyboard_gen import BANNED, CONTENT_RULES, library, similar
+from storyboard_gen import BANNED, CONTENT_RULES, MENTIONS, library, similar, wrong_names
 from tg_vault import load_pinned, send_document, send_video
 
 W, H, FPS = 720, 1280, 15
@@ -65,6 +65,8 @@ def write_script(history: list, lib: dict) -> dict:
         found = [w for w in BANNED if w in json.dumps(d, ensure_ascii=False)]
         if found:
             raise ValueError(f"sensitive topic: {found}")
+        if wrong_names(json.dumps(d, ensure_ascii=False), list(MENTIONS)):
+            raise ValueError("a name that is not allowed")
         if similar(str(d["topic"]), history):
             raise ValueError("this topic was already used")
         return {"topic": str(d["topic"]), "title": str(d["title"]), "hook": str(d["hook"]), "shots": shots}
@@ -82,7 +84,8 @@ def write_script(history: list, lib: dict) -> dict:
 ممنوع تذكر معلومة تاريخية أو أصل كلمة إلا لو مشهورة ومؤكدة.
 backgrounds={list(lib['backgrounds'])}
 characters(name: poses)={chars}
-كل شخصية ليها اسم ثابت: omar=عمر، gedo=جدو، teta=تيتا، yassin=ياسين، salma=سلمى، mona=منى، baba=عم أحمد.
+ممنوع تماماً اسم سلمى أو مرسي.
+كل شخصية ليها اسم ثابت: omar=عمر، gedo=جدو، teta=تيتا، yassin=ياسين، salma=ريم، mona=منى، baba=عم أحمد.
 ارجع JSON واحد: {{"topic": str, "title": str, "hook": "من 2 لـ 5 كلمات", "shots":[{{"text": str, "bg": str, "chars": [{{"name": str, "pose": str}}]}}]}}"""
     return ask_json(prompt, check)
 
