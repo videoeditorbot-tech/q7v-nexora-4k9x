@@ -15,6 +15,7 @@ import sfx
 from looks import PLAIN, look
 
 W, H, FPS = 1280, 720, 12
+PERSON = 550  # height of an adult on screen
 LANCZOS = Image.Resampling.LANCZOS
 # on-screen height of each animal in pixels (others get 260)
 ANIMAL_HEIGHT = {"camel": 430, "horse": 390, "cow": 340, "donkey": 330, "goat": 260,
@@ -142,8 +143,10 @@ def caption(text: str) -> Image.Image | None:
         else:
             line = trial
     lines.append(line)
-    layer = Image.new("RGBA", (W, 62 * len(lines) + 16), (0, 0, 0, 150))
+    layer = Image.new("RGBA", (W, 62 * len(lines) + 30))
     draw = ImageDraw.Draw(layer)
+    half = max(font.getlength(ln, direction="rtl") for ln in lines) / 2 + 32
+    draw.rounded_rectangle([W / 2 - half, 0, W / 2 + half, 62 * len(lines) + 16], 24, fill=(0, 0, 0, 165))
     for i, ln in enumerate(lines):
         draw.text((W / 2, 8 + 62 * i + 31), ln, font=font, anchor="mm", direction="rtl",
                   fill="#ffd93b", stroke_width=3, stroke_fill="#40200a")
@@ -181,14 +184,26 @@ def shot_frames(shots: list, levels: list, total: int) -> list:
     return [b - a for a, b in zip(cuts, cuts[1:])]
 
 
+FEELINGS = (("surprised", ("فجأة", "اتفاجئ", "اتفاجأ", "مش مصدق", "يا خبر")),
+            ("happy", ("فرح", "ضحك", "مبسوط", "سعيد", "فخور", "نجح", "برافو")),
+            ("confused", ("محتار", "استغرب", "مشكلة", "مش فاهم", "زعل", "؟")))
+
+
+def feeling(text: str, pose: str) -> str:
+    """The speaker's face follows the sentence when the script didn't choose one."""
+    if pose != "idle":
+        return pose
+    return next((mood for mood, words in FEELINGS if any(w in text for w in words)), pose)
+
+
 def focus_point(shot: dict, lib: dict) -> tuple:
     """Where the camera looks: the object if there is one, otherwise the speaker's face."""
     two = len(shot["chars"]) == 2
     if shot.get("prop"):
         animal = "animals" in lib["props"][shot["prop"]].replace("\\", "/").split("/")
-        return W * (0.5 if two else 0.24), H - 200, 1.2  # wider, so adults keep their heads
+        return W * (0.5 if two else 0.24), H - 200, 1.1  # wide enough that adults keep their heads
     name = shot["chars"][0][0]
-    return W * (0.72 if two else 0.5), H - 80 - person_height(name, 500) * 0.72, 1.3
+    return W * (0.72 if two else 0.5), H - 80 - person_height(name, PERSON) * 0.72, 1.3
 
 
 def closer(frame: Image.Image, x: float, y: float, zoom: float) -> Image.Image:
@@ -217,7 +232,9 @@ def draw_shot(shot, lib, levels, start, count, index, style="", label=None, befo
         talking = levels[min(start + f, len(levels) - 1)] > loud and (f // 2) % 2 == 0
         for i, (name, pose) in enumerate(shot["chars"]):
             poses = lib["characters"][name]
-            im = cutout(lip_sync(poses, pose, i == 0 and talking), person_height(name, 500))
+            if i == 0:
+                pose = feeling(shot["text"], pose)
+            im = cutout(lip_sync(poses, pose, i == 0 and talking), person_height(name, PERSON))
             spot = 0.5 if len(shot["chars"]) == 1 else (0.72, 0.28)[i]
             # people stand still; a newcomer just slides a few steps into place
             enter = 0 if name in before else (1 - min(1.0, sec / 0.35)) ** 2 * 60 * (1 if spot >= 0.5 else -1)
