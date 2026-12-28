@@ -11,7 +11,7 @@ from props_words import prop_for
 
 MINUTES = int(os.environ.get("EPISODE_MINUTES", "").strip() or 8)
 SCENES = max(5, round(MINUTES * 0.85))
-RULES = 9  # raise this after changing the rules, so a saved old episode is dropped
+RULES = 10  # raise this after changing the rules, so a saved old episode is dropped
 MIN_WORDS = 850  # whole story: comfortably more than 5 minutes of narration
 SCENE_WORDS, LAST_WORDS = 100, 40  # a shorter scene is rejected
 
@@ -58,14 +58,15 @@ def library() -> dict:
 
 # one fixed Arabic name per drawing, so nobody changes name in the middle of a story
 NAMES = {"omar": "عمر", "baba": "عم أحمد", "mona": "منى", "mudir": "الأستاذ سامي",
-         "gedo": "جدو", "teta": "تيتا", "yassin": "ياسين", "salma": "سلمى"}
+         "gedo": "جدو", "teta": "تيتا", "yassin": "ياسين", "salma": "ريم"}
 ABOUT = {"omar": "شاب", "baba": "البياع", "mona": "ست", "mudir": "المدير", "gedo": "راجل كبير",
          "teta": "ست كبيرة", "yassin": "ولد 8 سنين", "salma": "بنت 8 سنين"}
 # how each name shows up in a sentence ("عمر" also means "age", so it can't be checked)
 MENTIONS = {"baba": "أحمد", "mona": "منى", "mudir": "سامي", "gedo": "جدو", "teta": "تيتا",
-            "yassin": "ياسين", "salma": "سلمى"}
+            "yassin": "ياسين", "salma": "ريم"}
 # names the models like to invent; words with a second meaning (حسن، نور، كريم) are left out
-STRANGERS = ("محمد", "محمود", "مصطفى", "خالد", "يوسف", "إبراهيم", "عمرو", "طارق", "هشام", "ياسر", "زياد",
+STRANGERS = ("سلمى", "مرسي",  # never used in this channel
+             "محمد", "محمود", "مصطفى", "خالد", "يوسف", "إبراهيم", "عمرو", "طارق", "هشام", "ياسر", "زياد",
              "مازن", "رامي", "هاني", "سمير", "سارة", "مريم", "فاطمة", "ليلى", "دينا", "رانيا", "حبيبة")
 
 
