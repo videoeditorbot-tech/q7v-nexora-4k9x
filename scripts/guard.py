@@ -8,7 +8,7 @@ import subprocess
 import requests
 from PIL import Image, features
 
-from config import ASSETS_DIR, TG_BACKUP_CHAT_ID, TG_BOT_TOKEN
+from config import ASSETS_DIR, TG_ASSETS_CHAT_ID, TG_BACKUP_CHAT_ID, TG_BOT_TOKEN, TG_STATE_CHAT_ID
 
 
 def notify(text: str) -> None:
@@ -36,6 +36,8 @@ def preflight() -> None:
         problems.append("Arabic font or text shaping is missing")
     if not glob.glob(os.path.join(ASSETS_DIR, "backgrounds", "*.*")):
         problems.append("no backgrounds")
+    if TG_STATE_CHAT_ID == TG_ASSETS_CHAT_ID:  # one pin would hide the other memory
+        problems.append("TG_STATE_CHAT_ID and TG_ASSETS_CHAT_ID must be different chats")
     if problems:
         raise RuntimeError("Preflight failed: " + ", ".join(problems))
 
