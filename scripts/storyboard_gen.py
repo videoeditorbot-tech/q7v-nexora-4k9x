@@ -2,15 +2,18 @@
 import difflib
 import glob
 import os
+import re
 
 from config import ASSETS_DIR, CHANNEL_THEME, EPISODE_TOPIC
-from gemini import ask_json
+from gemini import QuotaExhausted, ask_json
 from guard import good_image
 from props_words import prop_for
 
 MINUTES = int(os.environ.get("EPISODE_MINUTES", "").strip() or 8)
 SCENES = max(5, round(MINUTES * 0.85))
-RULES = 8  # raise this after changing the rules, so a saved old episode is dropped
+RULES = 9  # raise this after changing the rules, so a saved old episode is dropped
+MIN_WORDS = 850  # whole story: comfortably more than 5 minutes of narration
+SCENE_WORDS, LAST_WORDS = 100, 40  # a shorter scene is rejected
 
 FIRST_TOPIC = "ماذا لو اختفى المال وعدنا للمقايضة؟"
 # one style per episode, in order, so two episodes in a row never feel the same: (name, how to tell it)
@@ -54,8 +57,29 @@ def library() -> dict:
 
 
 # one fixed Arabic name per drawing, so nobody changes name in the middle of a story
-NAMES = {"omar": "عمر (شاب)", "baba": "عم أحمد (البياع)", "mona": "منى (ست)", "mudir": "الأستاذ سامي (المدير)",
-         "gedo": "جدو", "teta": "تيتا", "yassin": "ياسين (ولد 8 سنين)", "salma": "سلمى (بنت 8 سنين)"}
+NAMES = {"omar": "عمر", "baba": "عم أحمد", "mona": "منى", "mudir": "الأستاذ سامي",
+         "gedo": "جدو", "teta": "تيتا", "yassin": "ياسين", "salma": "سلمى"}
+ABOUT = {"omar": "شاب", "baba": "البياع", "mona": "ست", "mudir": "المدير", "gedo": "راجل كبير",
+         "teta": "ست كبيرة", "yassin": "ولد 8 سنين", "salma": "بنت 8 سنين"}
+# how each name shows up in a sentence ("عمر" also means "age", so it can't be checked)
+MENTIONS = {"baba": "أحمد", "mona": "منى", "mudir": "سامي", "gedo": "جدو", "teta": "تيتا",
+            "yassin": "ياسين", "salma": "سلمى"}
+# names the models like to invent; words with a second meaning (حسن، نور، كريم) are left out
+STRANGERS = ("محمد", "محمود", "مصطفى", "خالد", "يوسف", "إبراهيم", "عمرو", "طارق", "هشام", "ياسر", "زياد",
+             "مازن", "رامي", "هاني", "سمير", "سارة", "مريم", "فاطمة", "ليلى", "دينا", "رانيا", "حبيبة")
+
+
+def wrong_names(text: str, cast) -> list:
+    """Names in the text that don't belong to anyone in this episode."""
+    plain = re.sub(r"[\u064B-\u0652]", "", text)
+    banned = [*STRANGERS, *(name for key, name in MENTIONS.items() if key not in cast)]
+    return [n for n in banned
+            if re.search(rf"(?<![\u0621-\u064A])[وف]?[لب]?{n}(?![\u0621-\u064A])", plain)]
+
+
+def word_count(shots: list) -> int:
+    return sum(len(shot["text"].split()) for shot in shots)
+
 
 CLARITY = """قواعد الوضوح: قصة واحدة بس، بطلها عايز حاجة محددة، وكل حدث نتيجة اللي قبله. جمل قصيرة وكلام بسيط
 يفهمه طفل. كل جملة لازم تضيف حاجة جديدة، وممنوع تعيد فكرة أو موقف اتقال. ممنوع أسماء غير أسماء الشخصيات المكتوبة."""
@@ -66,7 +90,7 @@ def make_outline(history: list, lib: dict) -> dict:
     style, how = FORMATS[len(history) % len(FORMATS)]
     idea = f"موضوع جديد عن {CHANNEL_THEME} أو مهارات الحياة اليومية، بأسلوب '{style}': {how} (المثال للتوضيح، اختار موضوع مختلف)"
     topic = EPISODE_TOPIC or (idea if history else FIRST_TOPIC)
-    people = {n: NAMES.get(n, n) for n in lib["characters"]}
+    people = {n: f"{NAMES.get(n, n)} ({ABOUT.get(n, '')})" for n in lib["characters"]}
 
     def check(d):
         if len(d["scenes"]) < SCENES or not all((d["title_ar"], d["description_ar"], d["topic"], d["goal"])):
@@ -76,9 +100,15 @@ def make_outline(history: list, lib: dict) -> dict:
         if not d["cast"]:
             raise ValueError("no cast")
         everything = " ".join([d["topic"], d["title_ar"], d["description_ar"], *d["scenes"]])
+        d["roles"] = str(d.get("roles", ""))
+        strangers = wrong_names(" ".join([everything, d["goal"], d["roles"]]), d["cast"])
+        if strangers:
+            raise ValueError(f"names outside the cast: {strangers}")
         found = [word for word in BANNED if word in everything]
         if found:
             raise ValueError(f"sensitive topic: {found}")
+        if not EPISODE_TOPIC and (similar(d["topic"], history) or similar(d["title_ar"], history)):
+            raise ValueError("this topic was already used")
         d["format"] = style
         return d
 
@@ -89,19 +119,30 @@ def make_outline(history: list, lib: dict) -> dict:
 أسلوب الحلقة "{style}": {how}
 اختار شخصيتين أو 3 بالكتير من دول: {people}
 المشهد الأول هو الحدث نفسه من غير تمهيد. كل مشهد بعده حدث مختلف تماماً يقرب البطل أو يبعده عن هدفه،
+كل ملخص نتيجة مباشرة للي قبله (عشان كده... / لكن...)، ونفس المشكلة والهدف مكملين لحد النهاية.
+اكتب أسامي الشخصيات بالحرف زي ما هي في القايمة وممنوع أي اسم تاني.
 والمشهد الأخير حل المشكلة ودرس قصير. ممنوع مشهدين بنفس النوع من المواقف.
 ارجع JSON: {{"topic": str, "title_ar": str, "thumb_ar": "عنوان قصير جداً ومشوق من 3 لـ 5 كلمات", "description_ar": str,
-"tags": [str], "goal": "البطل عايز إيه", "cast": ["اسم إنجليزي من القايمة"],
+"tags": [str], "goal": "البطل عايز إيه", "roles": "كل شخصية مين وعلاقتها بالبطل، في سطر", "cast": ["اسم إنجليزي من القايمة"],
 "scenes": [{SCENES} ملخصات، كل ملخص حدث واحد محدد]}}""", check)
 
 
-def write_scene(outline: dict, k: int, lib: dict, earlier: list) -> list:
-    """Write scene k once. A short scene is retried whole, never "continued"."""
+def write_scene(outline: dict, k: int, lib: dict, earlier: list, later: list = (), old: list = ()) -> list:
+    """Write scene k, or rewrite it longer when old is given. A short scene is retried whole."""
     last = k == len(outline["scenes"]) - 1
-    size, enough = ("من 60 لـ 80", 40) if last else ("من 140 لـ 170", 80)
+    size, enough = ("من 60 لـ 80", LAST_WORDS) if last else ("من 140 لـ 170", SCENE_WORDS)
+    longer = ""
+    if old:
+        now = word_count(old)
+        size, enough = f"من {now + 60} لـ {now + 90}", now + 30
+        longer = ("المشهد ده مكتوب بس قصير. أعد كتابته أطول: نفس الأحداث ونفس البداية والنهاية، وزود حوار وتفاصيل "
+                  f"جديدة من نفس الموقف.\nالمشهد الحالي: {' '.join(x['text'] for x in old)}\n"
+                  f"الكلام اللي جاي بعده ولازم يفضل ماشي معاه: {' '.join(later)[:1500]}")
     cast = {n: sorted(lib["characters"][n]) for n in outline["cast"] if n in lib["characters"]}
     names = {n: NAMES.get(n, n) for n in cast}
     plan = "\n".join(f"{i + 1}. {x}" for i, x in enumerate(outline["scenes"]))
+    after = "" if last else f"المشهد اللي بعده: {outline['scenes'][k + 1]}. اختم بجملة تمهد له من غير ما تحكي أحداثه."
+    fixed = "، ".join(names.values())
     if k == 0:
         role = "ابدأ بالحدث من أول جملة من غير تحية ولا تعريف، وخلي المشاهد يعرف البطل عايز إيه في أول 4 جمل."
     elif last:
@@ -117,19 +158,31 @@ def write_scene(outline: dict, k: int, lib: dict, earlier: list) -> list:
                 continue
             bg = item.get("bg") if item.get("bg") in lib["backgrounds"] else next(iter(lib["backgrounds"]))
             chars = [[c["name"], c.get("pose", "idle")] for c in item.get("chars") or [] if c.get("name") in cast][:2]
+            strangers = wrong_names(text, cast)
+            if strangers:
+                raise ValueError(f"names outside the cast: {strangers}")
             shots.append({"text": text, "bg": bg, "chars": chars, "prop": prop_for(text, lib["props"])})
-        if sum(len(x["text"].split()) for x in shots) < enough:
+        shots = drop_repeats(shots, [*earlier, *later])  # count only what will really be said
+        if word_count(shots) < enough:
             raise ValueError("scene too short")
         return {"shots": shots}
 
     shots = ask_json(f"""حلقة "{outline['title_ar']}" بالعامية المصرية على لسان راوي. هدف البطل: {outline.get('goal', '')}
+الشخصيات وأدوارها (ثابتة): {outline.get('roles', '')}
 خطة الحلقة كلها (للعلم بس):
 {plan}
 اكتب المشهد رقم {k + 1} فقط. ممنوع تحكي أحداث أي مشهد تاني.
 {role}
+{after}
+أول جملة في المشهد لازم تكمل آخر جملة اتقالت وتوضح إحنا انتقلنا للحدث ده ليه.
+الأسماء ثابتة طول الحلقة: {fixed}. ممنوع تغير اسم أو تختصره أو تبدله أو تضيف اسم جديد.
 اللي اتقال لحد دلوقتي: {" ".join(earlier)}
+آخر جملة اتقالت: {earlier[-1] if earlier else 'مفيش، دي البداية'}
+ممنوع تناقض أي حاجة اتقالت (مكان، فلوس، أشياء، علاقات).
+{longer}
 {CLARITY}
 {CONTENT_RULES}
+مهم جداً: الحلقة كلها ممنوع تقل عن 5 دقايق كلام، فالتزم بعدد كلمات المشهد ومتقصرش عنه.
 المطلوب {size} كلمة، كل لقطة جملة من 8 لـ 16 كلمة، من غير إيموجي أو إرشادات إخراج.
 الشخصيات وأساميها: {names}
 characters(name: poses)={cast}
@@ -137,15 +190,34 @@ backgrounds={list(lib['backgrounds'])}
 المكان مايتغيرش إلا لو الأحداث راحت مكان تاني.
 ارجع JSON: {{"shots":[{{"text": str, "bg": str, "chars": [{{"name": str, "pose": str}}]}}]}}
 حد أقصى شخصيتين في اللقطة، والأولى هي اللي بتتكلم.""", check)["shots"]
-    return drop_repeats(shots, earlier)
+    return shots
+
+
+def lengthen(outline: dict, scenes: list, k: int, lib: dict) -> bool:
+    """Replace one scene with a longer version of itself. False when the model couldn't."""
+    earlier = [s["text"] for scene in scenes[:k] for s in scene["shots"]]
+    later = [s["text"] for scene in scenes[k + 1:] for s in scene["shots"]]
+    try:
+        scenes[k]["shots"] = write_scene(outline, k, lib, earlier, later, scenes[k]["shots"])
+    except QuotaExhausted:
+        raise
+    except RuntimeError as exc:
+        print(f"Could not lengthen scene {k + 1}: {str(exc)[:150]}")
+        return False
+    return True
+
+
+def similar(text: str, old_texts: list) -> bool:
+    """True when a topic or title is nearly the same as an old one."""
+    return any(difflib.SequenceMatcher(None, text.strip(), str(old).strip()).ratio() > 0.85 for old in old_texts)
 
 
 def drop_repeats(shots: list, earlier: list) -> list:
     """Remove sentences that are nearly the same as one already said."""
     seen, kept = list(earlier), []
-    for shot in shots:
+    for n, shot in enumerate(shots):
         words = set(shot["text"].split())
-        if any(difflib.SequenceMatcher(None, shot["text"], old).ratio() > 0.72
+        if n and any(difflib.SequenceMatcher(None, shot["text"], old).ratio() > 0.72
                or len(words & set(old.split())) > 0.6 * len(words | set(old.split())) for old in seen):
             continue
         seen.append(shot["text"])
@@ -153,17 +225,25 @@ def drop_repeats(shots: list, earlier: list) -> list:
     return kept
 
 
-def edit_episode(scenes: list, lib: dict) -> None:
+def edit_episode(scenes: list, lib: dict, cast: list) -> None:
     """An editor reads the whole story once: deletes repeats of meaning and fixes broken words."""
     lines = [shot for scene in scenes for shot in scene["shots"]]
-    script = "\n".join(f"{i}. {shot['text']}" for i, shot in enumerate(lines))
+    openers, at = set(), 0
+    for scene in scenes:
+        openers.add(at)
+        at += len(scene["shots"])
+    script = "\n".join(("--- مشهد جديد ---\n" if i in openers else "") + f"{i}. {shot['text']}"
+                       for i, shot in enumerate(lines))
+    fixed = "، ".join(NAMES.get(n, n) for n in cast)
 
     def check(d):
-        delete = {int(i) for i in d.get("delete", []) if 0 <= int(i) < len(lines)}
+        delete = {int(i) for i in d.get("delete", []) if 0 <= int(i) < len(lines)} - openers
         if len(delete) > len(lines) * 0.45:
             raise ValueError("editor wants to delete too much")
         fix = {int(i): str(t).strip() for i, t in dict(d.get("fix", {})).items()
-               if 0 <= int(i) < len(lines) and str(t).strip()}
+               if 0 <= int(i) < len(lines) and not wrong_names(str(t), cast)
+               # a "fix" that cuts most of the sentence is not a fix
+               and len(str(t).split()) >= 0.7 * len(lines[int(i)]["text"].split())}
         return {"delete": delete, "fix": fix}
 
     try:
@@ -171,14 +251,23 @@ def edit_episode(scenes: list, lib: dict) -> None:
 {script}
 1) delete: أرقام كل السطور اللي بتكرر فكرة أو موقف اتقال قبل كده حتى لو بكلام مختلف، أو مالهاش فايدة للقصة، أو بتلخبط المشاهد.
 2) fix: السطور اللي فيها كلمة مكسورة أو غلط إملائي أو اسم شخصية اتغير، مع السطر بعد التصليح.
+وصلح كمان أي سطر بيناقض اللي قبله (مكان، مبلغ، حاجة، علاقة بين شخصيتين).
+3) راجع بداية ونهاية كل مشهد: لو أول جملة مش مربوطة باللي قبلها أو آخر جملة مش ماشية مع اللي بعدها، صلحها في fix.
+4) الأسماء الصح هي: {fixed}. أي اسم متغير أو جديد صلحه في fix. ماتمسحش سطر لو مسحه هيقطع تسلسل الأحداث.
+مهم: الحلقة ممنوع تقل عن 5 دقايق، فامسح المكرر بس ومتقصرش السطور وانت بتصلحها.
 ارجع JSON: {{"delete": [int], "fix": {{"رقم": "السطر"}}}}""", check)
     except Exception as exc:
         print(f"Editor pass skipped: {str(exc)[:150]}")
         return
     for i, text in result["fix"].items():
         lines[i]["text"], lines[i]["prop"] = text, prop_for(text, lib["props"])
-    doomed = {id(lines[i]) for i in result["delete"]}
+    total, doomed = word_count(lines), set()
+    for i in sorted(result["delete"]):  # never cut the story below the minimum length
+        size = len(lines[i]["text"].split())
+        if total - size >= MIN_WORDS:
+            total -= size
+            doomed.add(id(lines[i]))
     for scene in scenes:
         kept = [shot for shot in scene["shots"] if id(shot) not in doomed]
         scene["shots"] = kept or scene["shots"][:1]
-    print(f"Editor: deleted {len(result['delete'])} lines, fixed {len(result['fix'])}")
+    print(f"Editor: deleted {len(doomed)} lines, fixed {len(result['fix'])}")
