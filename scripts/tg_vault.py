@@ -52,14 +52,22 @@ def save_state(state: dict) -> None:
 
 
 @RETRY
+def load_pinned(chat_id: int, filename: str, default: dict) -> dict:
+    """Read the pinned memory file. Never treat a lost memory as a fresh start: that re-uploads."""
+    r = _check(requests.get(f"{BASE_URL}/getChat", params={"chat_id": chat_id}, timeout=30))
+    pinned = r.json()["result"].get("pinned_message")
+    if not pinned:
+        return default  # first run ever
+    doc = pinned.get("document", {})
+    if doc.get("file_name") != filename:
+        raise RuntimeError(f"The pinned message is not {filename}. Pin the latest {filename} again.")
+    download_file_by_id(doc["file_id"], f"/tmp/{filename}")
+    with open(f"/tmp/{filename}", encoding="utf-8") as f:
+        return json.load(f)
+
+
 def load_state() -> dict:
-    r = _check(requests.get(f"{BASE_URL}/getChat", params={"chat_id": TG_STATE_CHAT_ID}, timeout=30))
-    doc = r.json()["result"].get("pinned_message", {}).get("document", {})
-    if doc.get("file_name") == "state.json":
-        download_file_by_id(doc["file_id"], "/tmp/state.json")
-        with open("/tmp/state.json", encoding="utf-8") as f:
-            return json.load(f)
-    return {"step": "NEW", "history": []}
+    return load_pinned(TG_STATE_CHAT_ID, "state.json", {"step": "NEW", "history": []})
 
 
 PART_LIMIT = 49 * 1024 * 1024  # bots can't send more than 50 MB per file
