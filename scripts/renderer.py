@@ -150,6 +150,14 @@ def caption(text: str) -> Image.Image | None:
     return layer
 
 
+def one_line_parts(text: str, size: int = 8) -> list:
+    """A long sentence is shown as short captions, one after the other."""
+    words = text.split()
+    count = max(1, math.ceil(len(words) / size))
+    step = max(1, math.ceil(len(words) / count))
+    return [" ".join(words[i:i + step]) for i in range(0, len(words), step)] or [""]
+
+
 def volume(path: str):
     """Loudness per video frame, and the audio length in seconds."""
     with wave.open(path) as w:
@@ -178,7 +186,7 @@ def focus_point(shot: dict, lib: dict) -> tuple:
     two = len(shot["chars"]) == 2
     if shot.get("prop"):
         animal = "animals" in lib["props"][shot["prop"]].replace("\\", "/").split("/")
-        return W * (0.5 if two else 0.18), H - 200 if animal else 190, 1.45
+        return W * (0.5 if two else 0.24), H - 200, 1.2  # wider, so adults keep their heads
     name = shot["chars"][0][0]
     return W * (0.72 if two else 0.5), H - 80 - person_height(name, 500) * 0.72, 1.3
 
@@ -195,7 +203,7 @@ def draw_shot(shot, lib, levels, start, count, index, style="", label=None, befo
     mood = look(style) if style else PLAIN
     bg = graded(lib["backgrounds"][shot["bg"]], style or "")
     tag = badge(label)
-    text = caption(clean(shot["text"]))
+    texts = [caption(part) for part in one_line_parts(clean(shot["text"]))]
     loud = sorted(levels)[len(levels) * 3 // 4] * 0.45 if levels else 0
     for f in range(count):
         t, sec = f / max(1, count - 1), f / FPS
@@ -224,14 +232,15 @@ def draw_shot(shot, lib, levels, start, count, index, style="", label=None, befo
                 base = cutout(lib["props"][shot["prop"]], height)
                 k = 0.7 + 0.3 * pop
                 im = base.resize((max(1, round(base.width * k)), max(1, round(base.height * k))))
-                cx = W * (0.5 if len(shot["chars"]) == 2 else 0.18)
-                top = H - 80 - im.height if animal else 170 - im.height / 2
+                cx = W * (0.5 if len(shot["chars"]) == 2 else 0.24)
+                top = H - 90 - im.height  # on the floor, never floating on the wall
                 frame.paste(im, (round(cx - im.width / 2), round(top)), im)
         # half way through, cut closer to what is being talked about (a cut, not a moving camera)
-        if count >= FPS * 4 and f >= count * 0.55 and (shot.get("prop") or (shot["chars"] and index % 2)):
+        if count >= FPS * 4 and f >= count * 0.55 and (shot.get("prop") or shot["chars"]):
             frame = closer(frame, *focus_point(shot, lib))
         if tag:
             frame.paste(tag, (W - tag.width - 24, 24), tag)
+        text = texts[min(len(texts) - 1, f * len(texts) // count)]
         if text:
             frame.paste(text, (0, H - text.height), text)
         if index and start + f < FPS // 2:  # scenes fade in, but the video opens at once
@@ -280,7 +289,7 @@ class Studio:
         index = len(self.jobs) * 3  # varies the camera move between scenes
         n, label = len(self.jobs), look(self.style)["badge"]
         if label and "{n}" in label:  # intro and ending are not counted
-            label = label.format(n=n) if 0 < n < self.scenes - 1 else self.style
+            label = label.format(n=n) if 0 < n < self.scenes - 1 else None
         job = self.pool.submit(render_scene, shots, audio, self.lib, clip, index, self.style, label)
         self.jobs.append((job, clip, clip + ".wav"))
 
