@@ -8,7 +8,8 @@ from gemini import QuotaExhausted, speak
 from guard import chapters, check_video, notify, preflight
 from looks import look
 from renderer import Studio, volume
-from storyboard_gen import (MIN_WORDS, RULES, edit_episode, lengthen, library, make_outline, word_count,
+from props_words import prop_for
+from storyboard_gen import (MIN_WORDS, RULES, cast_of, edit_episode, lengthen, library, make_outline, word_count,
                             write_scene)
 from tg_vault import download_file_by_id, load_state, save_state, send_document, send_video
 from yt_upload import NotUploaded, set_thumbnail, upload_scheduled_video
@@ -86,12 +87,14 @@ def make_voice(state, i, lib):
     else:
         download_file_by_id(scene["audio"], path)
     # a drawing may have been renamed since the script was written
+    previous = []
+    cast = [c for c in state["outline"]["cast"] if c in lib["characters"]] or list(lib["characters"])
     for shot in scene["shots"]:
         if shot["bg"] not in lib["backgrounds"]:
             shot["bg"] = next(iter(lib["backgrounds"]))
-        shot["chars"] = [c for c in shot["chars"] if c[0] in lib["characters"]]
-        if shot.get("prop") not in lib["props"]:
-            shot["prop"] = None
+        # also repairs scripts saved by older code: empty casts and wrong objects
+        shot["chars"] = previous = cast_of(shot["chars"], shot["text"], cast, previous)
+        shot["prop"] = prop_for(shot["text"], lib["props"])
     return path
 
 
