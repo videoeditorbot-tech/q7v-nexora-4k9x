@@ -14,7 +14,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFo
 import sfx
 from looks import PLAIN, look
 
-W, H, FPS = 1280, 720, 12
+W, H, FPS = 1280, 720, 24  # smooth camera and body movement
 PERSON = 550  # height of an adult on screen
 LANCZOS = Image.Resampling.LANCZOS
 # on-screen height of each animal in pixels (others get 260)
@@ -66,6 +66,30 @@ def graded(path: str, style: str) -> Image.Image:
         edges = Image.radial_gradient("L").resize(im.size).point(lambda v: int(min(255, v * 1.4) * mood["dim"] * 1.6))
         im = Image.composite(Image.new("RGB", im.size, "black"), im, edges)
     return im
+
+
+@lru_cache(maxsize=30)
+def backdrop(path: str, style: str) -> Image.Image:
+    """Slightly soft background, so the people in front stand out."""
+    return graded(path, style).filter(ImageFilter.GaussianBlur(1.6))
+
+
+@lru_cache(maxsize=60)
+def shadow(width: int) -> Image.Image:
+    """Soft shade on the floor, so nothing looks pasted in the air."""
+    mask = Image.new("L", (width + 40, 70))
+    ImageDraw.Draw(mask).ellipse([20, 20, width + 20, 50], fill=115)
+    return mask.filter(ImageFilter.GaussianBlur(9))
+
+
+def ground(frame: Image.Image, x: float, floor: float, width: int) -> None:
+    mask = shadow(max(20, width))
+    frame.paste((30, 15, 5), (round(x - mask.width / 2), round(floor - 35)), mask)
+
+
+def ease(t: float) -> float:
+    t = min(1.0, max(0.0, t))
+    return t * t * (3 - 2 * t)
 
 
 def font(size: int):
@@ -216,7 +240,7 @@ def closer(frame: Image.Image, x: float, y: float, zoom: float) -> Image.Image:
 def draw_shot(shot, lib, levels, start, count, index, style="", label=None, before=(), after=()):
     """before/after: who is on screen in the neighbouring shots, so people only enter and leave once."""
     mood = look(style) if style else PLAIN
-    bg = graded(lib["backgrounds"][shot["bg"]], style or "")
+    bg = backdrop(lib["backgrounds"][shot["bg"]], style or "")
     tag = badge(label)
     texts = [caption(part) for part in one_line_parts(clean(shot["text"]))]
     loud = sorted(levels)[len(levels) * 3 // 4] * 0.45 if levels else 0
@@ -229,7 +253,7 @@ def draw_shot(shot, lib, levels, start, count, index, style="", label=None, befo
         frame = bg.resize((W, H), Image.Resampling.BILINEAR, box=(x, y, x + cw, y + ch))
         if mood["split"] and len(shot["chars"]) == 2:  # two ways, side by side
             ImageDraw.Draw(frame).line([(W / 2, 0), (W / 2, H)], fill=(255, 217, 59), width=10)
-        talking = levels[min(start + f, len(levels) - 1)] > loud and (f // 2) % 2 == 0
+        talking = levels[min(start + f, len(levels) - 1)] > loud and (f // (FPS // 6)) % 2 == 0
         for i, (name, pose) in enumerate(shot["chars"]):
             poses = lib["characters"][name]
             if i == 0:
@@ -238,7 +262,12 @@ def draw_shot(shot, lib, levels, start, count, index, style="", label=None, befo
             spot = 0.5 if len(shot["chars"]) == 1 else (0.72, 0.28)[i]
             # people stand still; a newcomer just slides a few steps into place
             enter = 0 if name in before else (1 - min(1.0, sec / 0.35)) ** 2 * 60 * (1 if spot >= 0.5 else -1)
-            frame.paste(im, (round(W * spot - im.width / 2 + enter), H - im.height - 80), im)
+            # breathing, and a small nod for whoever is speaking
+            breath = 1 + 0.006 * math.sin((start + f) / FPS * 2.4 + i * 2)
+            im = im.resize((im.width, round(im.height * breath)), Image.Resampling.BILINEAR)
+            nod = 5 * abs(math.sin(sec * 7)) if i == 0 and levels[min(start + f, len(levels) - 1)] > loud else 0
+            ground(frame, W * spot + enter, H - 80, round(im.width * 0.8))
+            frame.paste(im, (round(W * spot - im.width / 2 + enter), round(H - im.height - 80 - nod)), im)
         if shot.get("prop"):
             pop = min(1.0, max(0.0, (sec - 0.8) / 0.35))
             if pop:
@@ -247,14 +276,18 @@ def draw_shot(shot, lib, levels, start, count, index, style="", label=None, befo
                 if animal and len(shot["chars"]) == 2:
                     height = min(height, 280)  # fits between the two characters
                 base = cutout(lib["props"][shot["prop"]], height)
-                k = 0.7 + 0.3 * pop
+                k = 0.7 + 0.3 * pop + 0.15 * math.sin(math.pi * pop)  # little bounce
                 im = base.resize((max(1, round(base.width * k)), max(1, round(base.height * k))))
                 cx = W * (0.5 if len(shot["chars"]) == 2 else 0.24)
                 top = H - 90 - im.height  # on the floor, never floating on the wall
+                ground(frame, cx, H - 90, round(im.width * 0.8))
                 frame.paste(im, (round(cx - im.width / 2), round(top)), im)
-        # half way through, cut closer to what is being talked about (a cut, not a moving camera)
-        if count >= FPS * 4 and f >= count * 0.55 and (shot.get("prop") or shot["chars"]):
-            frame = closer(frame, *focus_point(shot, lib))
+        # half way through, glide closer to what is being talked about
+        if count >= FPS * 4 and (shot.get("prop") or shot["chars"]):
+            x, y, near = focus_point(shot, lib)
+            zoom = 1 + (near - 1) * ease((f - count * 0.5) / (FPS * 0.9))
+            if zoom > 1:
+                frame = closer(frame, x, y, zoom)
         if tag:
             frame.paste(tag, (W - tag.width - 24, 24), tag)
         text = texts[min(len(texts) - 1, f * len(texts) // count)]
