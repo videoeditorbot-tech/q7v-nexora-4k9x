@@ -5,9 +5,9 @@ import math
 import os
 import random
 import subprocess
+import time
 from datetime import datetime, timedelta, timezone
 
-import requests
 from PIL import Image, ImageDraw
 
 import sfx
@@ -17,10 +17,11 @@ from gemini import QuotaExhausted, ask_json, speak
 from guard import check_video, notify, preflight
 from props_words import prop_for
 from renderer import clean, cutout, lip_sync, person_height, volume
-from storyboard_gen import BANNED, CONTENT_RULES, library
-from tg_vault import BASE_URL, download_file_by_id, send_document, send_video
+from storyboard_gen import BANNED, CONTENT_RULES, library, similar
+from tg_vault import load_pinned, send_document, send_video
 
 W, H, FPS = 720, 1280, 15
+ATTEMPTS = 3
 OUT, VOICE, MIX = "/tmp/short.mp4", "/tmp/short.wav", "/tmp/short_mix.wav"
 PUBLISH_HOUR = int(os.environ.get("SHORT_PUBLISH_HOUR", "").strip() or 18)  # Cairo time
 KINDS = ["معلومة غريبة", "ماذا لو", "غلطة وحلها", "لغز بإجابة في الآخر", "نصيحة سريعة", "حكاية في دقيقة"]
@@ -28,13 +29,11 @@ KINDS = ["معلومة غريبة", "ماذا لو", "غلطة وحلها", "ل�
 
 def load_history() -> dict:
     """Shorts keep their own memory, pinned in the assets chat, away from the long episode."""
-    r = requests.get(f"{BASE_URL}/getChat", params={"chat_id": TG_ASSETS_CHAT_ID}, timeout=30)
-    doc = r.json()["result"].get("pinned_message", {}).get("document", {}) if r.ok else {}
-    if doc.get("file_name") == "shorts.json":
-        download_file_by_id(doc["file_id"], "/tmp/shorts.json")
-        with open("/tmp/shorts.json", encoding="utf-8") as f:
-            return json.load(f)
-    return {"topics": [], "published_on": ""}
+    return load_pinned(TG_ASSETS_CHAT_ID, "shorts.json", {"topics": [], "published_on": ""})
+
+
+def save_history(memory: dict) -> None:
+    send_document(TG_ASSETS_CHAT_ID, "shorts.json", json.dumps(memory, ensure_ascii=False).encode(), pin=True)
 
 
 def write_script(history: list, lib: dict) -> dict:
@@ -66,6 +65,8 @@ def write_script(history: list, lib: dict) -> dict:
         found = [w for w in BANNED if w in json.dumps(d, ensure_ascii=False)]
         if found:
             raise ValueError(f"sensitive topic: {found}")
+        if similar(str(d["topic"]), history):
+            raise ValueError("this topic was already used")
         return {"topic": str(d["topic"]), "title": str(d["title"]), "hook": str(d["hook"]), "shots": shots}
 
     prompt = f"""اكتب فيديو يوتيوب شورت كرتون بالعامية المصرية، نوعه "{kind}"، عن المال أو مهارات الحياة اليومية.
@@ -181,6 +182,9 @@ def run(mode: str) -> None:
     if mode == "full" and memory["published_on"] == today:
         print("Today's Short is already uploaded.")
         return
+    if mode == "full" and memory.get("uploading") == today:
+        notify("⚠️ رفع الشورت ماتأكدش. بص في YouTube Studio. مش هحاول تاني النهارده عشان مايتكررش.")
+        return
     script = write_script(memory["topics"], lib)
     speak(" ".join(s["text"] for s in script["shots"]), VOICE, "energetic, fast and curious")
     add_effects(script)
@@ -189,32 +193,40 @@ def run(mode: str) -> None:
     send_video(OUT, f"{'تجربة ' if mode == 'preview' else ''}شورت: {script['title']}")
     if mode == "preview":
         return
-    from yt_upload import upload_scheduled_video
+    from yt_upload import NotUploaded, upload_scheduled_video
 
     description = f"{script['title']}\n{CHANNEL_NAME}\n#Shorts"
-    video_id = upload_scheduled_video(OUT, f"{script['title'][:90]} #Shorts", description,
-                                      ["Shorts", "كرتون"], publish_at=publish_time())
-    print(f"Uploaded: https://youtube.com/shorts/{video_id}")
-    memory = {"topics": memory["topics"] + [script["topic"]], "published_on": today}
+    # written down before uploading: if this can't be saved, nothing is uploaded
+    memory = {**memory, "topics": memory["topics"] + [script["topic"]], "uploading": today}
+    save_history(memory)
     try:
-        send_document(TG_ASSETS_CHAT_ID, "shorts.json", json.dumps(memory, ensure_ascii=False).encode(), pin=True)
-    except RuntimeError as exc:
-        print(f"Could not pin the Shorts memory (give the bot pin permission in the assets chat): {exc}")
+        video_id = upload_scheduled_video(OUT, f"{script['title'][:90]} #Shorts", description,
+                                          ["Shorts", "كرتون"], publish_at=publish_time())
+    except NotUploaded:
+        save_history({**memory, "uploading": ""})
+        raise
+    print(f"Uploaded: https://youtube.com/shorts/{video_id}")
+    save_history({**memory, "uploading": "", "published_on": today})
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", choices=["preview", "full"], default="preview")
-    try:
-        preflight()
-        run(parser.parse_args().mode)
-    except QuotaExhausted as exc:
-        notify("⏳ حصة Gemini المجانية خلصت، مفيش شورت المرة دي.")
-        print(f"Free quota used up, no Short this time.\n{exc}")
-        raise SystemExit(1)
-    except Exception as exc:
-        notify(f"❌ الشورت وقف: {type(exc).__name__}: {str(exc)[:600]}")
-        raise
+    mode = parser.parse_args().mode
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            preflight()
+            run(mode)
+            return
+        except QuotaExhausted as exc:
+            notify("⏳ حصة Gemini المجانية خلصت، هنحاول في التشغيلة الجاية.")
+            print(f"Free quota used up, no Short this time.\n{exc}")
+            raise SystemExit(1)
+        except Exception as exc:
+            notify(f"❌ الشورت وقف (محاولة {attempt}/{ATTEMPTS}): {type(exc).__name__}: {str(exc)[:600]}")
+            if attempt == ATTEMPTS:
+                raise
+            time.sleep(60 * attempt)
 
 
 if __name__ == "__main__":
