@@ -77,6 +77,29 @@ def wrong_names(text: str, cast) -> list:
             if re.search(rf"(?<![\u0621-\u064A])[وف]?[لب]?{n}(?![\u0621-\u064A])", plain)]
 
 
+def cast_of(raw, text: str, cast: list, previous: list) -> list:
+    """Who is on screen. Never nobody: the model may write Arabic names, or none at all."""
+    keys = {**{NAMES.get(k, k): k for k in cast}, **{k: k for k in cast}}
+    found = {}
+    for item in raw or []:
+        if isinstance(item, dict):
+            name, pose = item.get("name"), item.get("pose", "idle")
+        elif isinstance(item, (list, tuple)):
+            name, pose = item[0], item[1]
+        else:
+            name, pose = item, "idle"
+        key = keys.get(str(name).strip()) or keys.get(str(name).strip().lower())
+        if key:
+            found.setdefault(key, pose)
+    if not found:  # whoever the sentence names, in the order they are named
+        named = sorted((text.find(NAMES.get(k, k)), k) for k in cast if NAMES.get(k, k) in text)
+        found = {k: "idle" for _, k in named}
+    return [[k, p] for k, p in found.items()][:2] or list(previous) or [[cast[0], "idle"]]
+
+
+FUSHA = re.compile(r"(?<!\w)[وف]?(التي|الذي|الذين|عندما|لكنها|لكنه|سوف|لماذا|هكذا|حيث)(?!\w)")
+
+
 def word_count(shots: list) -> int:
     return sum(len(shot["text"].split()) for shot in shots)
 
@@ -146,7 +169,7 @@ def write_scene(outline: dict, k: int, lib: dict, earlier: list, later: list = (
     if k == 0:
         role = "ابدأ بالحدث من أول جملة من غير تحية ولا تعريف، وخلي المشاهد يعرف البطل عايز إيه في أول 4 جمل."
     elif last:
-        role = "ده الختام: الحل، ودرس في جملة واحدة، ودعوة قصيرة للاشتراك."
+        role = "ده الختام: الحل، ودرس في جملة واحدة. ممنوع تطلب اشتراك."
     else:
         role = "ابدأ بجملة ربط قصيرة بالمشهد اللي قبله، وبعدين الحدث الجديد."
 
@@ -157,12 +180,16 @@ def write_scene(outline: dict, k: int, lib: dict, earlier: list, later: list = (
             if not text:
                 continue
             bg = item.get("bg") if item.get("bg") in lib["backgrounds"] else next(iter(lib["backgrounds"]))
-            chars = [[c["name"], c.get("pose", "idle")] for c in item.get("chars") or [] if c.get("name") in cast][:2]
+            if "اشترك" in text:  # the ending card already asks for this
+                continue
+            chars = cast_of(item.get("chars"), text, list(cast), shots[-1]["chars"] if shots else [])
             strangers = wrong_names(text, cast)
             if strangers:
                 raise ValueError(f"names outside the cast: {strangers}")
             shots.append({"text": text, "bg": bg, "chars": chars, "prop": prop_for(text, lib["props"])})
         shots = drop_repeats(shots, [*earlier, *later])  # count only what will really be said
+        if sum(bool(FUSHA.search(x["text"])) for x in shots) > 3:
+            raise ValueError("write in Egyptian colloquial, not formal Arabic")
         if word_count(shots) < enough:
             raise ValueError("scene too short")
         return {"shots": shots}
@@ -184,6 +211,8 @@ def write_scene(outline: dict, k: int, lib: dict, earlier: list, later: list = (
 {CONTENT_RULES}
 مهم جداً: الحلقة كلها ممنوع تقل عن 5 دقايق كلام، فالتزم بعدد كلمات المشهد ومتقصرش عنه.
 المطلوب {size} كلمة، كل لقطة جملة من 8 لـ 16 كلمة، من غير إيموجي أو إرشادات إخراج.
+عامية مصرية بس. ممنوع الفصحى زي: التي، الذي، عندما، لكنها، سوف. قول: اللي، لما، بس.
+chars ممنوع تبقى فاضية، و name لازم يكون الاسم الإنجليزي من القايمة.
 الشخصيات وأساميها: {names}
 characters(name: poses)={cast}
 backgrounds={list(lib['backgrounds'])}
@@ -251,7 +280,7 @@ def edit_episode(scenes: list, lib: dict, cast: list) -> None:
 {script}
 1) delete: أرقام كل السطور اللي بتكرر فكرة أو موقف اتقال قبل كده حتى لو بكلام مختلف، أو مالهاش فايدة للقصة، أو بتلخبط المشاهد.
 2) fix: السطور اللي فيها كلمة مكسورة أو غلط إملائي أو اسم شخصية اتغير، مع السطر بعد التصليح.
-وصلح كمان أي سطر بيناقض اللي قبله (مكان، مبلغ، حاجة، علاقة بين شخصيتين).
+وحول أي سطر فصحى لعامية مصرية. وصلح كمان أي سطر بيناقض اللي قبله (مكان، مبلغ، حاجة، علاقة بين شخصيتين).
 3) راجع بداية ونهاية كل مشهد: لو أول جملة مش مربوطة باللي قبلها أو آخر جملة مش ماشية مع اللي بعدها، صلحها في fix.
 4) الأسماء الصح هي: {fixed}. أي اسم متغير أو جديد صلحه في fix. ماتمسحش سطر لو مسحه هيقطع تسلسل الأحداث.
 مهم: الحلقة ممنوع تقل عن 5 دقايق، فامسح المكرر بس ومتقصرش السطور وانت بتصلحها.
