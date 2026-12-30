@@ -14,7 +14,7 @@ def relatedness(a: dict, b: dict) -> float:
 
 
 def related(target: dict, others: list, count: int = 2) -> list:
-    """Closest first; newer wins a tie. Unrelated videos are not suggested."""
+    """Closest first; earlier candidate wins a tie. Unrelated videos are not suggested."""
     scored = [(relatedness(target, o), n, o) for n, o in enumerate(others) if o is not target]
     return [o for score, _, o in sorted(scored, key=lambda x: (-x[0], -x[1])) if score >= 1.0][:count]
 
