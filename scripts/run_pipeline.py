@@ -191,28 +191,27 @@ def write_scripts(state, lib, upto=None):
         save_state(state)
 
 
-def top_up_words(state, lib):
-    """Lengthen the shortest scenes before any voice quota is spent on them."""
-    scenes = state["scenes"]
-    for k in sorted(range(len(scenes) - 1), key=lambda i: word_count(scenes[i]["shots"])):
-        if sum(word_count(s["shots"]) for s in scenes) >= MIN_WORDS:
-            return
-        if "audio" not in scenes[k] and lengthen(state["outline"], scenes, k, lib):
-            save_state(state)
+def top_up_seconds(state):
+    """Reject short episodes instead of artificially lengthening their stories."""
+    total = sum(s["seconds"] for s in state["scenes"])
 
+    if total >= MIN_SEC + 5:
+        return True
 
-def top_up_seconds(state, lib):
-    """The real voice is known before rendering: if short, redo only some scenes, keep the rest."""
-    scenes = state["scenes"]
-    for k in sorted(range(len(scenes) - 1), key=lambda i: scenes[i]["seconds"]):
-        if sum(s["seconds"] for s in scenes) >= MIN_SEC + 5:
-            return
-        if lengthen(state["outline"], scenes, k, lib):
-            del scenes[k]["audio"]
-            make_voice(state, k, lib)
-    total = sum(s["seconds"] for s in scenes)
-    if total < MIN_SEC + 5:  # progress is saved; the next attempt continues from here
-        raise RuntimeError(f"Story is still {total:.0f}s after lengthening, will try again")
+    day, count = state.get("rejected") or ["", 0]
+    memory = carried(state)
+    memory["history"] = memory["history"] + [state["outline"]["topic"]]
+    memory["rejected"] = [
+        today_cairo_str(),
+        count + 1 if day == today_cairo_str() else 1
+    ]
+
+    save_state({"step": "NEW", **memory})
+    notify(
+        f"🚫 الحلقة اترفضت: مدة الصوت {total:.0f} ثانية، "
+        f"والمطلوب {MIN_SEC + 5} ثانية على الأقل. هتتكتب حلقة جديدة."
+    )
+    return False
 
 
 def label_chapters(state):
@@ -296,8 +295,12 @@ def run(mode: str):
     write_scripts(state, lib)
     if not review_script(state):
         return
-    for i in range(len(state["scenes"])):
+        for i in range(len(state["scenes"])):
         make_voice(state, i, lib)
+
+    if not top_up_seconds(state):
+        return
+
     stage(state, "generated")
     studio = Studio(lib, state["outline"].get("format", ""), len(state["scenes"]))
     for i in range(len(state["scenes"])):
