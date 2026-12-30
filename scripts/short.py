@@ -241,7 +241,7 @@ def recover(memory: dict, retry: bool) -> None:
 
 def run(mode: str, source: str = "new") -> None:
     lib, memory = library(), load_history()
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    today = datetime.now(CAIRO).strftime("%Y-%m-%d")
     retry = mode == "retry_upload"
     if retry and not memory.get("pending"):
         notify("مفيش رفع متعلق للشورت.")
