@@ -187,7 +187,6 @@ def write_scripts(state, lib, upto=None):
     if upto is None and not state.get("edited"):
         edit_episode([s for s in scenes if "audio" not in s], lib, state["outline"]["cast"])
         state["scenes"] = [s for s in scenes if s["shots"]]
-        top_up_words(state, lib)
         state["edited"] = True
         save_state(state)
 
