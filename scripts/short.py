@@ -174,11 +174,32 @@ def add_effects(script: dict) -> None:
     sfx.mix(events, MIX, VOICE)
 
 
-def publish_time(hour: int = PUBLISH_HOUR) -> str:
+def publish_time(
+    hour: int = PUBLISH_HOUR,
+    allowed_days: list[str] | None = None
+) -> str:
     now = datetime.now(CAIRO)
     target = now.replace(hour=hour, minute=0, second=0, microsecond=0)
-    if target < now + timedelta(minutes=10):  # the run started late: publish shortly
+
+    if target < now + timedelta(minutes=10):
         target = now + timedelta(minutes=15)
+
+    if allowed_days is not None:
+        if not allowed_days:
+            raise RuntimeError("No allowed Short publishing days configured")
+
+        days = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+        for _ in range(7):
+            if days[target.weekday()] in allowed_days:
+                break
+
+            target = (target + timedelta(days=1)).replace(
+                hour=hour, minute=0, second=0, microsecond=0
+            )
+        else:
+            raise RuntimeError("Could not find an allowed Short publishing day")
+
     return target.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
