@@ -22,6 +22,7 @@ import short
 import yt_api
 
 
+
 class FakeChannel:
     """Playlists that remember what was written to them."""
 
@@ -193,6 +194,7 @@ def test_calendar(monkeypatch):
     monkeypatch.setenv("PUBLISH_CALENDAR", '{"long":{"days":["funday"]}}')
     with pytest.raises(RuntimeError):
         publish_calendar.load()
+
 
 def test_short_publish_day_is_respected(monkeypatch):
     class FrozenDateTime(datetime):
