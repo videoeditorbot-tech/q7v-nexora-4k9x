@@ -208,6 +208,7 @@ def test_short_publish_day_is_respected(monkeypatch):
 
     assert result == "2027-01-04T16:00:00Z"
 
+
 def test_long_publish_day_is_respected(monkeypatch):
     class FrozenDateTime(datetime):
         @classmethod
