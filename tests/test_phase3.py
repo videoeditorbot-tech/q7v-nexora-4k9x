@@ -11,6 +11,7 @@ from test_phase2 import FakeGoogle, Response, TOKEN
 import analytics_store
 import channel_links
 import collect
+import config
 import growth
 import publish_calendar
 import quality
@@ -19,7 +20,7 @@ import run_pipeline
 import sequencing
 import short
 import yt_api
-import config
+
 
 class FakeChannel:
     """Playlists that remember what was written to them."""
