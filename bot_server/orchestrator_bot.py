@@ -13,7 +13,7 @@ def trigger_workflow(mode: str) -> str:
     r = requests.post(
         url,
         headers={"Authorization": f"Bearer {GH_TOKEN}", "Accept": "application/vnd.github+json"},
-        json={"ref": "main", "inputs": {"mode": mode}},
+        json={"ref": "phase-3-growth", "inputs": {"mode": mode}},
         timeout=20,
     )
     return "تم إرسال أمر التشغيل بنجاح" if r.status_code == 204 else f"فشل: {r.status_code} {r.text}"
@@ -54,7 +54,7 @@ def control(command: str, args: list) -> str:
         ok = all(github("PUT", f"{w}/enable").status_code == 204 for w in PRODUCTION)
         return "▶️ رجعت النشر التلقائي" if ok else "فشل التشغيل، فعّل الـ workflows من تاب Actions"
     workflow = PRODUCTION[1] if args[0].lower() == "short" else PRODUCTION[0]
-    r = github("POST", f"{workflow}/dispatches", json={"ref": "main", "inputs": {"mode": "retry_upload"}})
+    r = github("POST", f"{workflow}/dispatches", json={"ref": "phase-3-growth", "inputs": {"mode": "retry_upload"}})
     return "هتأكد من YouTube الأول وبعدين أرفع لو مش موجود" if r.status_code == 204 else f"فشل: {r.status_code}"
 
 
@@ -69,7 +69,7 @@ def trigger_report(command: str) -> str:
     r = requests.post(
         url,
         headers={"Authorization": f"Bearer {GH_TOKEN}", "Accept": "application/vnd.github+json"},
-        json={"ref": "main", "inputs": {"command": command}},
+        json={"ref": "phase-3-growth", "inputs": {"command": command}},
         timeout=20,
     )
     return "بجهز التقرير، هيوصلك خلال دقيقة أو اتنين" if r.status_code == 204 else f"فشل: {r.status_code} {r.text}"
