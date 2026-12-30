@@ -327,7 +327,7 @@ def run(mode: str):
     verify_video(OUT, MIN_SEC, MAX_SEC + 30, (1280, 720))
     verify_metadata(package["title"], description, package["tags"], state.get("titles", []))
     verify_thumbnail(THUMB)
-        plan = publish_calendar.load()["long"]
+      plan = publish_calendar.load()["long"]
     publish_at = target_publish_iso_cairo(
         plan["hour"],
         allowed_days=plan["days"]
