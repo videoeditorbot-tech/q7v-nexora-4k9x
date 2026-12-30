@@ -1,0 +1,51 @@
+name: Analytics
+
+on:
+  # تقرير كل يوم الساعة 9 الصبح تقريباً بتوقيت مصر، ويوم الأحد تقرير أسبوعي
+  schedule:
+    - cron: "43 6 * * *"
+  workflow_dispatch:
+    inputs:
+      command:
+        description: "التقرير المطلوب (بيتبعت على تليجرام)"
+        required: true
+        default: "stats"
+        type: choice
+        options: [auto, collect, daily, stats, top_videos, watchtime, subscribers, best_topics, content_ideas, weekly_report, dashboard, calendar, playlists, recommendations, next_episode]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: analytics
+
+jobs:
+  analytics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Collect and report
+        env:
+          COMMAND: ${{ inputs.command || 'auto' }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_STATE_CHAT_ID: ${{ secrets.TG_STATE_CHAT_ID }}
+          TG_ASSETS_CHAT_ID: ${{ secrets.TG_ASSETS_CHAT_ID }}
+          TG_BACKUP_CHAT_ID: ${{ secrets.TG_BACKUP_CHAT_ID }}
+          TG_ANALYTICS_CHAT_ID: ${{ secrets.TG_ANALYTICS_CHAT_ID }}
+          YT_ANALYTICS_TOKEN_JSON: ${{ secrets.YT_ANALYTICS_TOKEN_JSON }}
+          PLAYLISTS_JSON: ${{ vars.PLAYLISTS_JSON }}
+          YT_MANAGE_TOKEN_JSON: ${{ secrets.YT_MANAGE_TOKEN_JSON }}
+          PLAYLIST_SYNC: ${{ vars.PLAYLIST_SYNC }}
+          UPDATE_OLD_DESCRIPTIONS: ${{ vars.UPDATE_OLD_DESCRIPTIONS }}
+          PUBLISH_CALENDAR: ${{ vars.PUBLISH_CALENDAR }}
+          PUBLISH_HOUR: ${{ vars.PUBLISH_HOUR }}
+          SHORT_PUBLISH_HOUR: ${{ vars.SHORT_PUBLISH_HOUR }}
+          CONTENT_WEIGHTS: ${{ vars.CONTENT_WEIGHTS }}
+        run: python scripts/analytics.py --command "$COMMAND"
