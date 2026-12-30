@@ -64,7 +64,7 @@ def videos(client, db, now):
     for key, video in db["videos"].items():
         if key not in found:
             video["deleted"] = True
-            for old in ("metrics", "retention", "reach", "snapshots", "week1"):  # don't keep removed data
+            for old in ("metrics", "retention", "reach", "snapshots", "week1", "traffic"):  # don't keep removed data
                 video.pop(old, None)
 
 
@@ -78,7 +78,7 @@ def records(db, state: dict, shorts: dict):
         video.update({k: v for k, v in {
             "topic": r.get("topic"), "category": series, "style": r.get("style") or r.get("kind"),
             "playlist": playlists.get(series), "thumbnail": r.get("thumb"), "source": r.get("source"),
-            "scenes": r.get("timeline")}.items() if v})
+            "scenes": r.get("timeline"), "cast": r.get("cast")}.items() if v})
 
 
 def totals(client, db, now):
@@ -193,8 +193,49 @@ def reach(client, db, now):
             video["reach"] = {d: v for d, v in video["reach"].items() if d >= cut}
 
 
+def eligibility(client, db, now):
+    """Estimates for the Partner Program: public videos only, long and Shorts kept apart."""
+    seen = public(db)
+    out = {}
+    for days in (365, 90):
+        rows = client.report(startDate=(now.date() - timedelta(days=days)).isoformat(),
+                             endDate=now.date().isoformat(), metrics="estimatedMinutesWatched,engagedViews",
+                             dimensions="video,creatorContentType", sort="-estimatedMinutesWatched",
+                             maxResults=200)
+        kinds = {}
+        for r in rows:
+            if r["video"] in seen and r.get("estimatedMinutesWatched") is not None:
+                kind = "short" if str(r.get("creatorContentType")).lower() == "shorts" else \
+                    "long" if str(r.get("creatorContentType")).lower() in ("video_on_demand", "videoondemand") \
+                    else "other"
+                total = kinds.setdefault(kind, [0, 0])
+                total[0] += r["estimatedMinutesWatched"]
+                total[1] += r.get("engagedViews") or 0
+        out[days] = kinds if rows else None  # no rows at all is "unavailable", not zero
+
+    def total(days, kind, index, divide=1):
+        return None if out[days] is None else round(out[days].get(kind, [0, 0])[index] / divide, 1)
+
+    db["eligibility"] = {"long_hours": total(365, "long", 0, 60), "shorts_hours": total(365, "short", 0, 60),
+                         "shorts_views": total(90, "short", 1)}
+
+
+def funnel(client, db, now):
+    """Where viewers of episodes that have Shorts came from (SHORTS_CONTENT_LINKS = the related video link)."""
+    sources = {v.get("source") for v in db["videos"].values() if v.get("source")}
+    due = sorted((i for i in public(db) if i in sources),
+                 key=lambda i: db["videos"][i].get("traffic_at", ""))[:10]
+    for key in due:
+        rows = client.report(startDate=START, endDate=now.date().isoformat(), filters=f"video=={key}",
+                             dimensions="insightTrafficSourceType", metrics="views,estimatedMinutesWatched")
+        db["videos"][key]["traffic"] = {r["insightTrafficSourceType"]: [r["views"], r["estimatedMinutesWatched"]]
+                                        for r in rows}
+        db["videos"][key]["traffic_at"] = now.date().isoformat()
+
+
 STAGES = (("videos", videos), ("totals", totals), ("content_types", content_types), ("daily", daily),
-          ("search_terms", search_terms), ("reach", reach), ("week1", week1), ("retention", retention))
+          ("search_terms", search_terms), ("eligibility", eligibility), ("funnel", funnel), ("reach", reach), ("week1", week1),
+          ("retention", retention))
 
 
 def collect(client, db: dict, save, state: dict, shorts: dict, now: datetime | None = None) -> dict:

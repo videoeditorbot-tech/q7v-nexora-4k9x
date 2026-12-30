@@ -1,4 +1,4 @@
-"""Read-only client for the official YouTube APIs, with paging, backoff and a request budget.
+"""Client for the official YouTube APIs, with paging, backoff and a request budget.
 
 Uses its own token (YT_ANALYTICS_TOKEN_JSON) so the upload login is never touched.
 Errors never include tokens: this repository's Actions logs are public.
@@ -93,8 +93,9 @@ class Client:
                 refreshed = True
                 self.refresh()
                 continue
-            limited = reason in ("rateLimitExceeded", "userRateLimitExceeded")
-            if (r.status_code in RETRY_STATUS or limited) and attempt < TRIES:
+            limited = reason in ("rateLimitExceeded", "userRateLimitExceeded") or r.status_code == 429
+            # a write that failed on the server may still have happened: only reads are repeated
+            if (limited or (method == "GET" and r.status_code in RETRY_STATUS)) and attempt < TRIES:
                 wait = r.headers.get("Retry-After", "")
                 self.sleep(min(60, float(wait)) if wait.isdigit() else 2 ** attempt + random.random())
                 continue

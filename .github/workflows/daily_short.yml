@@ -11,7 +11,7 @@ on:
         required: true
         default: "preview"
         type: choice
-        options: [preview, full]
+        options: [preview, full, retry_upload]
       source:
         description: "default = إعداد SHORT_SOURCE ، new = فكرة جديدة ، episode = من حلقة منشورة ، alternate = بالتبادل"
         required: false
@@ -53,6 +53,10 @@ jobs:
           SHORT_PUBLISH_HOUR: ${{ vars.SHORT_PUBLISH_HOUR }}
           SHORT_SOURCE: ${{ (inputs.source != 'default' && inputs.source) || vars.SHORT_SOURCE }}
           PLAYLISTS_JSON: ${{ vars.PLAYLISTS_JSON }}
+          PUBLISH_CALENDAR: ${{ vars.PUBLISH_CALENDAR }}
+          QUALITY_GATE: ${{ vars.QUALITY_GATE }}
+          QUALITY_MIN: ${{ vars.QUALITY_MIN }}
+          YT_ANALYTICS_TOKEN_JSON: ${{ secrets.YT_ANALYTICS_TOKEN_JSON }}
           TG_ANALYTICS_CHAT_ID: ${{ secrets.TG_ANALYTICS_CHAT_ID }}
           USE_ANALYTICS_GUIDANCE: ${{ vars.USE_ANALYTICS_GUIDANCE }}
         run: python scripts/short.py --mode "$MODE"

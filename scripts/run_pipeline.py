@@ -3,9 +3,14 @@ import os
 import time
 
 from cards import best_thumbnail, card
-from config import (CHANNEL_NAME, MIN_MINUTES, PUBLISH_HOUR, TG_ASSETS_CHAT_ID, TG_BACKUP_CHAT_ID,
-                    target_publish_iso_cairo, today_cairo_str)
-from gemini import QuotaExhausted, speak
+import channel_links
+import publish_calendar
+import quality
+import recovery
+from sequencing import watch_next
+from config import (CHANNEL_NAME, MIN_MINUTES, TG_ASSETS_CHAT_ID, TG_BACKUP_CHAT_ID, target_publish_iso_cairo,
+                    today_cairo_str)
+from gemini import QuotaExhausted, ask_json, speak
 from guard import notify, preflight
 from packaging import build_description, fallback_package, make_package
 from qc import verify_metadata, verify_scenes, verify_thumbnail, verify_video
@@ -43,7 +48,8 @@ def extras(state, lib):
 def carried(state: dict) -> dict:
     """Memory that survives from one episode to the next."""
     return {"history": state.get("history", []), "episodes": state.get("episodes", []),
-            "titles": state.get("titles", []), "published_on": state.get("published_on", "")}
+            "titles": state.get("titles", []), "published_on": state.get("published_on", ""),
+            "pending_thumbnail": state.get("pending_thumbnail"), "rejected": state.get("rejected")}
 
 
 def package_episode(state: dict) -> dict:
@@ -83,6 +89,92 @@ def send_alternatives(paths: list) -> None:
                 send_document(TG_BACKUP_CHAT_ID, f"thumbnail_alt{n}.jpg", f.read(), "صورة بديلة لتجربة A/B")
         except Exception as exc:
             print(f"Could not send a spare thumbnail: {type(exc).__name__}")
+
+
+def stage(state: dict, name: str) -> None:
+    """Where this episode is: generated, rendered, backed_up, upload_started, upload_confirmed, thumbnail."""
+    state.setdefault("stages", {})[name] = recovery.now_iso()
+
+
+def review_script(state: dict) -> bool:
+    """Once per script, before voice and rendering quota is spent. False = rejected and discarded."""
+    if state.get("review", {}).get("passed"):
+        return True
+    o = state["outline"]
+    story = " ".join(s["text"] for scene in state["scenes"] for s in scene["shots"])
+    earlier = [" ".join(s["text"] for scene in e["scenes"] for s in scene) for e in state.get("episodes", [])]
+    result = quality.review(o["title_ar"], story, earlier, ask_json)
+    state["review"] = result
+    notify(result["report"])
+    if result["passed"]:
+        save_state(state)
+        return True
+    day, count = state.get("rejected") or ["", 0]
+    memory = carried(state)
+    memory["history"] = memory["history"] + [o["topic"]]
+    memory["rejected"] = [today_cairo_str(), count + 1 if day == today_cairo_str() else 1]
+    save_state({"step": "NEW", **memory})
+    notify("🚫 الحلقة ما اتنشرتش لأنها ما عدتش فحص الجودة. هتتكتب حلقة تانية.")
+    return False
+
+
+def retry_thumbnail(state: dict) -> None:
+    pending = state.get("pending_thumbnail")
+    if not pending:
+        return
+    try:
+        download_file_by_id(pending["file"], THUMB)
+        set_thumbnail(pending["video_id"], THUMB)
+        state["pending_thumbnail"] = None
+    except Exception as exc:
+        pending["tries"] = pending.get("tries", 0) + 1
+        print(f"Thumbnail still not set: {type(exc).__name__}")
+        if pending["tries"] >= 3:
+            state["pending_thumbnail"] = None
+            notify(f"⚠️ الصورة المصغرة ما اترفعتش، ضيفها من Studio: https://studio.youtube.com/video/"
+                   f"{pending['video_id']}/edit")
+    save_state(state)
+
+
+def finalize(state: dict, video_id: str) -> None:
+    """The upload is confirmed: remember it first, then thumbnail and messages."""
+    upload = state["upload"]
+    stage(state, "upload_confirmed")
+    record = {**upload["record"], "video_id": video_id}
+    done = {"step": "DONE", "history": state["history"] + [upload["topic"]],
+            "episodes": (state.get("episodes", []) + [record])[-ARCHIVE:],
+            "titles": (state.get("titles", []) + [upload["title"]])[-OLD_TITLES:],
+            "published_on": upload["record"]["date"], "video_id": video_id, "stages": state["stages"],
+            "pending_thumbnail": {"file": upload["thumbnail"], "video_id": video_id}}
+    save_state(done)  # saved first, so a thumbnail problem can't cause a second upload
+    try:
+        set_thumbnail(video_id, THUMB) if os.path.exists(THUMB) else retry_thumbnail(done)
+        if done["pending_thumbnail"]:
+            done["pending_thumbnail"] = None
+            stage(done, "thumbnail")
+            save_state(done)
+    except Exception as exc:
+        print(f"Thumbnail not set (the channel may need phone verification): {exc}")
+    send_alternatives(state.get("alternatives", []))
+    notify(f"✅ الحلقة اترفعت: https://youtu.be/{video_id}\nالعناوين المقترحة: {upload['options']}")
+    print(f"Uploaded: https://youtu.be/{video_id}")
+
+
+def recover(state: dict, retry: bool) -> None:
+    """An upload was interrupted. Ask YouTube before doing anything."""
+    status, video_id = recovery.verify(state.get("upload", {}))
+    if status == "found":
+        notify("✅ الرفع اللي اتقطع كان وصل YouTube. بكمل من غير رفع تاني.")
+        finalize(state, video_id)
+    elif status == "absent" and retry:
+        state["step"] = "MAKING"
+        save_state(state)
+        notify("🔁 اتأكدت إن الحلقة مش على القناة. هترفع في التشغيلة دي.")
+    elif status == "absent":
+        notify("⚠️ الرفع اللي فات ما ظهرش على القناة. بص في Studio، ولو مش موجود ابعت /retry_upload confirm")
+    else:
+        notify("⚠️ الرفع اللي فات ماتأكدش، ومش قادر أسأل YouTube. مش هرفع تاني عشان مايتكررش. "
+               "لو الحلقة مش في Studio فك تثبيت رسالة state.")
 
 
 def write_scripts(state, lib, upto=None):
@@ -162,15 +254,32 @@ def run(mode: str):
     state = load_state()
     if state["step"] == "UPLOADING" and mode != "preview":
         # the last run stopped during the upload: uploading again could publish it twice
-        notify("⚠️ الرفع اللي فات ماتأكدش. افتح YouTube Studio: لو الحلقة موجودة سيبها، "
-               "ولو مش موجودة فك تثبيت رسالة state في جروب الحالة.")
-        return
+        recover(state, mode == "retry_upload")
+        state = load_state()
+        if mode != "retry_upload" or state["step"] != "MAKING":
+            return
+    if mode != "preview":
+        retry_thumbnail(state)
+    if mode == "retry_upload":
+        if state["step"] != "MAKING" or "stages" not in state:
+            notify("مفيش رفع متعلق للحلقة الطويلة.")
+            return
+        mode = "full"
     # checked for every step: a preview after publishing leaves a half made episode behind
     if state.get("published_on") == today_cairo_str() and mode != "preview":
         print("Today's episode is already uploaded.")
         return
+    if mode == "full" and state["step"] != "MAKING":
+        if publish_calendar.today() not in publish_calendar.load()["long"]["days"]:
+            print("No long video is planned today.")
+            return
+        day, count = state.get("rejected") or ["", 0]
+        if day == today_cairo_str() and count >= 2:
+            print("Two scripts were rejected today; trying again tomorrow.")
+            return
     if state["step"] in ("NEW", "DONE") or state.get("rules") != RULES:
-        outline = make_outline(state["history"], lib)
+        previous = [e["topic"] for e in state.get("episodes", [])[-3:]]
+        outline = make_outline(state["history"], lib, previous=previous)
         state = {"step": "MAKING", "rules": RULES, **carried(state), "outline": outline,
                  "scenes": [{"id": i, "summary": s} for i, s in enumerate(outline["scenes"])]}
         save_state(state)
@@ -187,9 +296,12 @@ def run(mode: str):
         return
 
     write_scripts(state, lib)
+    if not review_script(state):
+        return
     for i in range(len(state["scenes"])):
         make_voice(state, i, lib)
     top_up_seconds(state, lib)
+    stage(state, "generated")
     studio = Studio(lib, state["outline"].get("format", ""), len(state["scenes"]))
     for i in range(len(state["scenes"])):
         studio.add(state["scenes"][i]["shots"], make_voice(state, i, lib))
@@ -201,43 +313,43 @@ def run(mode: str):
     seconds = studio.join(OUT, *extras(state, lib))
     print(f"Video length: {seconds / 60:.1f} minutes")
     o = state["outline"]
-    send_video(OUT, package["title"])  # before YouTube, so you get it even if the upload fails
+    stage(state, "rendered")
+    if state.get("backed_up") != package["title"]:  # a resumed run doesn't send the same file again
+        send_video(OUT, package["title"])  # before YouTube, so you get it even if the upload fails
+        state["backed_up"] = package["title"]
+        stage(state, "backed_up")
+        save_state(state)
     label_chapters(state)
-    description = build_description(package, state["scenes"], o.get("series", ""), CHANNEL_NAME)
+    playlist, links = channel_links.context({**o, "series": o.get("series", "")}, state.get("episodes", []))
+    description = build_description(package, state["scenes"], o.get("series", ""), CHANNEL_NAME,
+                                    playlist, watch_next(links))
     verify_scenes(state["scenes"], lib)
     verify_video(OUT, MIN_SEC, MAX_SEC + 30, (1280, 720))
     verify_metadata(package["title"], description, package["tags"], state.get("titles", []))
     verify_thumbnail(THUMB)
-    publish_at = target_publish_iso_cairo(PUBLISH_HOUR)
+    publish_at = target_publish_iso_cairo(publish_calendar.load()["long"]["hour"])
+    with open(THUMB, "rb") as f:
+        thumbnail_file = send_document(TG_ASSETS_CHAT_ID, "thumbnail.jpg", f.read())
+    stage(state, "upload_started")
+    record = archive_record(state, "", publish_at)
+    state["upload"] = {"title": package["title"], "started": state["stages"]["upload_started"], "topic": o["topic"],
+                       "record": record, "thumbnail": thumbnail_file,
+                       "options": " | ".join(c["title"] for c in package["candidates"])}
     state["step"] = "UPLOADING"
     save_state(state)
     try:
-        state["video_id"] = upload_scheduled_video(OUT, package["title"], description,
-                                                   package["tags"], publish_at=publish_at)
+        video_id = upload_scheduled_video(OUT, package["title"], description, package["tags"],
+                                          publish_at=publish_at)
     except NotUploaded:
         state["step"] = "MAKING"  # nothing reached YouTube: a later run may try again
         save_state(state)
         raise
-    alternatives = state.get("alternatives", [])
-    record = archive_record(state, state["video_id"], publish_at)
-    state = {"step": "DONE", "history": state["history"] + [o["topic"]],
-             "episodes": (state.get("episodes", []) + [record])[-ARCHIVE:],
-             "titles": (state.get("titles", []) + [package["title"]])[-OLD_TITLES:],
-             "published_on": today_cairo_str(), "video_id": state["video_id"]}
-    save_state(state)  # saved first, so a thumbnail problem can't cause a second upload
-    try:
-        set_thumbnail(state["video_id"], THUMB)
-    except Exception as exc:
-        print(f"Thumbnail not set (the channel may need phone verification): {exc}")
-    send_alternatives(alternatives)
-    options = " | ".join(c["title"] for c in package["candidates"])
-    notify(f"✅ الحلقة اترفعت: https://youtu.be/{state['video_id']}\nالعناوين المقترحة: {options}")
-    print(f"Uploaded: https://youtu.be/{state['video_id']}")
+    finalize(state, video_id)
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", choices=["preview", "full", "redo"], default="preview")
+    parser.add_argument("--mode", choices=["preview", "full", "redo", "retry_upload"], default="preview")
     mode = parser.parse_args().mode
     for attempt in range(1, ATTEMPTS + 1):
         try:

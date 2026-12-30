@@ -11,7 +11,7 @@ on:
         required: true
         default: "stats"
         type: choice
-        options: [auto, collect, daily, stats, top_videos, watchtime, subscribers, best_topics, content_ideas, weekly_report]
+        options: [auto, collect, daily, stats, top_videos, watchtime, subscribers, best_topics, content_ideas, weekly_report, dashboard, calendar, playlists, recommendations, next_episode]
 
 permissions:
   contents: read
@@ -41,5 +41,11 @@ jobs:
           TG_ANALYTICS_CHAT_ID: ${{ secrets.TG_ANALYTICS_CHAT_ID }}
           YT_ANALYTICS_TOKEN_JSON: ${{ secrets.YT_ANALYTICS_TOKEN_JSON }}
           PLAYLISTS_JSON: ${{ vars.PLAYLISTS_JSON }}
+          YT_MANAGE_TOKEN_JSON: ${{ secrets.YT_MANAGE_TOKEN_JSON }}
+          PLAYLIST_SYNC: ${{ vars.PLAYLIST_SYNC }}
+          UPDATE_OLD_DESCRIPTIONS: ${{ vars.UPDATE_OLD_DESCRIPTIONS }}
+          PUBLISH_CALENDAR: ${{ vars.PUBLISH_CALENDAR }}
+          PUBLISH_HOUR: ${{ vars.PUBLISH_HOUR }}
+          SHORT_PUBLISH_HOUR: ${{ vars.SHORT_PUBLISH_HOUR }}
           CONTENT_WEIGHTS: ${{ vars.CONTENT_WEIGHTS }}
         run: python scripts/analytics.py --command "$COMMAND"

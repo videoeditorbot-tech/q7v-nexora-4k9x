@@ -122,7 +122,7 @@ def weak_opening(text: str) -> bool:
     return any(first.startswith(w) for w in INTRO_WORDS) or len(first.split()) > HOOK_WORDS
 
 
-def make_outline(history: list, lib: dict, series: str = "") -> dict:
+def make_outline(history: list, lib: dict, series: str = "", previous: list = ()) -> dict:
     # the first episode is always a "what if"
     style, how = FORMATS[len(history) % len(FORMATS)]
     idea = f"موضوع جديد عن {CHANNEL_THEME} أو مهارات الحياة اليومية، بأسلوب '{style}': {how} (المثال للتوضيح، اختار موضوع مختلف)"
@@ -158,6 +158,9 @@ def make_outline(history: list, lib: dict, series: str = "") -> dict:
         return d
 
     lessons = guidance("long")  # empty unless switched on
+    if previous:
+        lessons += (f"\nحلقات سابقة: {list(previous)}. لو ده طبيعي جداً، شخصية تفتكر واحدة منها في جملة، "
+                    "من غير ما تخترع تفاصيل. ممنوع نهاية معلقة مصطنعة.")
     return ask_json((f"{lessons}\n\n" if lessons else "") + f"""اعمل خطة حلقة يوتيوب كرتون مدتها {MINUTES} دقايق عن: {topic}.
 ممنوع تكرار المواضيع دي: {history[-30:]}
 {CONTENT_RULES}

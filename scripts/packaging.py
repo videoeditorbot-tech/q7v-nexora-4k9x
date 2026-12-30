@@ -117,14 +117,17 @@ def timestamps(scenes: list, intro: float = 0.0) -> str:
     return "\n".join(f"{int(t // 60)}:{int(t % 60):02d} {label}" for t, label in marks)
 
 
-def build_description(package: dict, scenes: list, series_key: str, channel: str = "") -> str:
+def build_description(package: dict, scenes: list, series_key: str, channel: str = "", playlist: str = "",
+                      next_links: str = "") -> str:
     parts = [package["summary"]]
     if package.get("keywords"):
         parts.append("في الحلقة دي: " + "، ".join(package["keywords"]))
     if series_key in SERIES:
         line = f"من سلسلة: {SERIES[series_key]['name']}"
-        link = playlist_link(series_key)
+        link = playlist or playlist_link(series_key)
         parts.append(f"{line}\n{link}" if link else line)
+    if next_links:
+        parts.append(next_links)
     marks = timestamps(scenes)
     if marks:
         parts.append(marks)

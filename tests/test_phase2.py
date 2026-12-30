@@ -101,8 +101,8 @@ class FakeGoogle:
         if dims == "video":
             return self.table(["video", *names], [[i, *numbers(i)] for i in self.ids if i != "long1"])
         if dims == "video,creatorContentType":
-            return self.table(["video", "creatorContentType", "views"],
-                              [[i, "SHORTS" if i[0] == "s" else "VIDEO_ON_DEMAND", 1] for i in self.ids])
+            return self.table(["video", "creatorContentType", *names],
+                              [[i, "SHORTS" if i[0] == "s" else "VIDEO_ON_DEMAND", *numbers(i)] for i in self.ids])
         if dims == "day":
             days = [(NOW - timedelta(days=d)).date().isoformat() for d in range(16, 2, -1)]
             return self.table(["day", *names], [[d, 10, 50, 30, 1, 0] for d in days])
@@ -314,7 +314,7 @@ def test_bot_keeps_old_commands_and_adds_reports(monkeypatch):
     monkeypatch.syspath_prepend(os.path.join(os.path.dirname(__file__), "..", "bot_server"))
     bot = importlib.import_module("orchestrator_bot")
     bot.main()
-    assert [a[0] for a in added] == ["gen", "publish", bot.REPORTS]
+    assert [a[0] for a in added] == ["gen", "publish", bot.REPORTS, bot.CONTROLS]
     monkeypatch.setattr(bot.requests, "post", lambda url, **k: sent.append((url, k["json"])) or
                         types.SimpleNamespace(status_code=204, text=""))
     bot.trigger_report("stats")

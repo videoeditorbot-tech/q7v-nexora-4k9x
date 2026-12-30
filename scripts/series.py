@@ -16,6 +16,13 @@ SERIES = {
 }
 
 
+# playlist key -> (title, description). "educational" holds every long episode.
+PLAYLISTS = {
+    **{key: (s["name"], f"{s['name']}: {s['how']}.") for key, s in SERIES.items()},
+    "educational": ("كرتون تعليمي: كل الحلقات", "كل الحلقات الطويلة: حكايات كرتون عن الفلوس ومهارات الحياة."),
+}
+
+
 def pick_series(number: int, characters) -> str:
     """One series per episode, in turn. The shift stops it locking to the 8 episode styles."""
     keys = [k for k, s in SERIES.items() if not s["needs"] or s["needs"] in characters]
@@ -34,7 +41,7 @@ def playlist_ids() -> dict:
         return {}
     found = {}
     for key, value in data.items():
-        if key in SERIES and re.fullmatch(r"[A-Za-z0-9_-]{10,64}", str(value)) and value not in found.values():
+        if key in PLAYLISTS and re.fullmatch(r"[A-Za-z0-9_-]{10,64}", str(value)) and value not in found.values():
             found[key] = value
     return found
 

@@ -14,6 +14,9 @@ import sfx
 from cards import title_layer
 from config import CAIRO, CHANNEL_NAME, TG_ASSETS_CHAT_ID
 from gemini import QuotaExhausted, ask_json, speak
+import publish_calendar
+import quality
+import recovery
 from extract import next_moment, write_from_episode
 from guard import notify, preflight
 from guidance import guidance
@@ -50,18 +53,20 @@ def write_script(history: list, lib: dict, titles: list = ()) -> dict:
 
 
 def choose_script(memory: dict, lib: dict, source: str) -> dict:
-    """source: new, episode, or alternate. Falls back to a new idea when no episode is ready."""
+    """source: new, episode, alternate or episode-only. Falls back to a new idea, except for episode-only."""
     made = len(memory["topics"]) + len(memory.get("extracted_topics", []))
-    if source == "episode" or (source == "alternate" and made % 2):
+    if source in ("episode", "episode-only") or (source == "alternate" and made % 2):
         try:
             moment = next_moment(load_state().get("episodes", []), memory.get("extracted", []))
             if moment:
                 return write_from_episode(moment, memory.get("extracted_topics", []), lib, memory.get("titles", []))
-            print("No published episode moment is ready, writing a new Short.")
+            print("No strong published episode moment is ready.")
         except QuotaExhausted:
             raise
         except RuntimeError as exc:
             print(f"Could not use an episode: {str(exc)[:200]}")
+    if source == "episode-only":
+        return None  # an extracted-only day: better no Short than a filler one
     return write_script(memory["topics"], lib, memory.get("titles", []))
 
 
@@ -169,9 +174,9 @@ def add_effects(script: dict) -> None:
     sfx.mix(events, MIX, VOICE)
 
 
-def publish_time() -> str:
+def publish_time(hour: int = PUBLISH_HOUR) -> str:
     now = datetime.now(CAIRO)
-    target = now.replace(hour=PUBLISH_HOUR, minute=0, second=0, microsecond=0)
+    target = now.replace(hour=hour, minute=0, second=0, microsecond=0)
     if target < now + timedelta(minutes=10):  # the run started late: publish shortly
         target = now + timedelta(minutes=15)
     return target.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -188,9 +193,52 @@ def short_description(script: dict) -> str:
     return safe_text("\n\n".join(parts + ["#Shorts"]))
 
 
+def finalize(memory: dict, video_id: str) -> None:
+    """The upload is confirmed: move the waiting details into the Short history."""
+    pending = memory.pop("pending")
+    record = {**pending["record"], "video_id": video_id}
+    save_history({**memory, "uploading": "", "published_on": pending["record"]["date"],
+                  "videos": (memory.get("videos", []) + [record])[-200:]})
+    if record["source"]:
+        notify(f"🔗 ضيف Related video للشورت من YouTube Studio:\nالشورت: https://youtube.com/shorts/{video_id}\n"
+               f"الحلقة: https://youtu.be/{record['source']}")
+
+
+def recover(memory: dict, retry: bool) -> None:
+    """A Short upload was interrupted. Ask YouTube; never guess."""
+    status, video_id = recovery.verify(memory.get("pending", {}))
+    if status == "found":
+        finalize(memory, video_id)
+        notify("✅ الشورت اللي رفعه اتقطع كان وصل YouTube.")
+    elif status == "absent" and retry:
+        memory.update(memory.pop("pending").get("before", {}))
+        save_history({**memory, "uploading": ""})
+        notify("🔁 اتأكدت إن الشورت مش على القناة، هعمل شورت من جديد.")
+    else:
+        notify("⚠️ رفع الشورت ماتأكدش. بص في Studio، ولو مش موجود ابعت /retry_upload short confirm")
+
+
 def run(mode: str, source: str = "new") -> None:
     lib, memory = library(), load_history()
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    retry = mode == "retry_upload"
+    if retry and not memory.get("pending"):
+        notify("مفيش رفع متعلق للشورت.")
+        return
+    if mode != "preview" and memory.get("pending"):
+        recover(memory, retry)
+        memory = load_history()
+    if retry:
+        if memory.get("pending"):
+            return
+        mode = "full"
+    hour = PUBLISH_HOUR
+    if mode == "full":
+        slot = publish_calendar.short_slot(source)
+        if not slot:
+            print("No Short is planned today.")
+            return
+        source, hour = slot
     if mode == "full" and memory["published_on"] == today:
         print("Today's Short is already uploaded.")
         return
@@ -198,6 +246,13 @@ def run(mode: str, source: str = "new") -> None:
         notify("⚠️ رفع الشورت ماتأكدش. بص في YouTube Studio. مش هحاول تاني النهارده عشان مايتكررش.")
         return
     script = choose_script(memory, lib, source)
+    if script is None:
+        return
+    story = " ".join(s["text"] for s in script["shots"])
+    result = quality.review(script["title"], story, [], ask_json)  # before any voice quota
+    if not result["passed"]:
+        notify(result["report"])
+        raise quality.QualityError(result["report"])
     speak(" ".join(s["text"] for s in script["shots"]), VOICE, "energetic, fast and curious")
     add_effects(script)
     render(script, lib)
@@ -218,26 +273,26 @@ def run(mode: str, source: str = "new") -> None:
         updated["extracted_topics"] = memory.get("extracted_topics", []) + [script["topic"]]
     else:
         updated["topics"] = memory["topics"] + [script["topic"]]
+    updated["pending"] = {
+        "title": title, "started": recovery.now_iso(),
+        "record": {"title": title, "topic": script["topic"], "series": script.get("series", ""),
+                   "kind": script.get("kind", ""), "source": (script.get("source") or {}).get("video_id", ""),
+                   "date": today},
+        # restored if YouTube confirms the video never arrived
+        "before": {k: memory.get(k, []) for k in ("titles", "topics", "extracted", "extracted_topics")}}
     save_history(updated)
     try:
-        video_id = upload_scheduled_video(OUT, title, description, tags, publish_at=publish_time())
+        video_id = upload_scheduled_video(OUT, title, description, tags, publish_at=publish_time(hour))
     except NotUploaded:
         save_history({**memory, "uploading": ""})  # nothing reached YouTube: keep the idea
         raise
     print(f"Uploaded: https://youtube.com/shorts/{video_id}")
-    record = {"video_id": video_id, "title": title, "topic": script["topic"], "series": script.get("series", ""),
-              "kind": script.get("kind", ""), "source": (script.get("source") or {}).get("video_id", ""),
-              "date": today}
-    save_history({**updated, "uploading": "", "published_on": today,
-                  "videos": (memory.get("videos", []) + [record])[-200:]})
-    if script.get("source"):
-        notify(f"🔗 ضيف Related video للشورت من YouTube Studio:\nالشورت: https://youtube.com/shorts/{video_id}\n"
-               f"الحلقة: https://youtu.be/{script['source']['video_id']}")
+    finalize(updated, video_id)
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", choices=["preview", "full"], default="preview")
+    parser.add_argument("--mode", choices=["preview", "full", "retry_upload"], default="preview")
     parser.add_argument("--source", choices=["new", "episode", "alternate"],
                         default=os.environ.get("SHORT_SOURCE", "").strip() or "new")
     args = parser.parse_args()

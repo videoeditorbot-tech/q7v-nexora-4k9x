@@ -43,10 +43,21 @@ def outline_reply():
             "cast": ["omar", "gedo"], "scenes": [f"حدث مختلف {i} " * 3 for i in range(storyboard_gen.SCENES)]}
 
 
+def judge(mark=8):
+    return {"scores": dict.fromkeys(["hook", "coherence", "accuracy", "originality", "title", "policy"], mark),
+            "problems": []}
+
+
+def short_model(prompt, check):
+    return check(judge() if "مراجع جودة" in prompt else short_reply())
+
+
 def fake_story_model():
     count = [0]
 
     def ask(prompt, check=lambda d: d):
+        if "مراجع جودة" in prompt:
+            return check(judge())
         if "خطة حلقة" in prompt:
             return check(outline_reply())
         if "إنت مونتير" in prompt:
@@ -99,6 +110,7 @@ def world(monkeypatch):
         monkeypatch.setattr(module, "notify", tg.messages.append)
         monkeypatch.setattr(module, "speak", lambda text, path, style=None: tone(path, len(text.split()) * 0.3))
     monkeypatch.setattr(storyboard_gen, "ask_json", fake_story_model())
+    monkeypatch.setattr(run_pipeline, "ask_json", fake_story_model())
     monkeypatch.setattr(packaging, "ask_json", fake_story_model())
     return tg
 
@@ -232,7 +244,7 @@ def test_short_end_to_end(world, monkeypatch, source):
     uploads = fake_uploader(monkeypatch)
     world.pinned["state.json"] = json.dumps({"step": "DONE", "history": [], "episodes": [episode(3)]}).encode()
     for module in (short, extract):
-        monkeypatch.setattr(module, "ask_json", lambda prompt, check: check(short_reply()))
+        monkeypatch.setattr(module, "ask_json", short_model)
     short.run("preview", source)
     assert not uploads and "shorts.json" not in world.pinned
     short.run("full", source)
@@ -249,7 +261,7 @@ def test_short_end_to_end(world, monkeypatch, source):
 
 def test_refused_short_keeps_the_idea(world, monkeypatch):
     fake_uploader(monkeypatch, fail=yt_upload.NotUploaded("no"))
-    monkeypatch.setattr(short, "ask_json", lambda prompt, check: check(short_reply()))
+    monkeypatch.setattr(short, "ask_json", short_model)
     with pytest.raises(yt_upload.NotUploaded):
         short.run("full")
     memory = json.loads(world.pinned["shorts.json"])
