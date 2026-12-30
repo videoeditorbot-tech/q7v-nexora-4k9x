@@ -298,7 +298,6 @@ def run(mode: str):
         return
     for i in range(len(state["scenes"])):
         make_voice(state, i, lib)
-    top_up_seconds(state, lib)
     stage(state, "generated")
     studio = Studio(lib, state["outline"].get("format", ""), len(state["scenes"]))
     for i in range(len(state["scenes"])):
