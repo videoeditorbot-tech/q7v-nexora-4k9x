@@ -3,6 +3,8 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 CAIRO = ZoneInfo("Africa/Cairo")
+def today_cairo_str() -> str:
+    return datetime.now(CAIRO).date().isoformat()
 
 
 def _env(name: str, default: str | None = None) -> str:
