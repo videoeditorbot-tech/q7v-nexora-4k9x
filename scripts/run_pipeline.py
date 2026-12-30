@@ -292,7 +292,7 @@ def run(mode: str):
         send_video(OUT, "تجربة: أول مشهد")
         return
 
-        write_scripts(state, lib)
+    write_scripts(state, lib)
     if not review_script(state):
         return
 
