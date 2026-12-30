@@ -254,12 +254,16 @@ def run(mode: str, source: str = "new") -> None:
             return
         mode = "full"
     hour = PUBLISH_HOUR
+    allowed_days = None
     if mode == "full":
         slot = publish_calendar.short_slot(source)
         if not slot:
             print("No Short is planned today.")
             return
         source, hour = slot
+        plan = publish_calendar.load()
+        calendar_kind = "extracted" if source == "episode-only" else "short"
+        allowed_days = plan[calendar_kind]["days"]
     if mode == "full" and memory["published_on"] == today:
         print("Today's Short is already uploaded.")
         return
@@ -303,7 +307,13 @@ def run(mode: str, source: str = "new") -> None:
         "before": {k: memory.get(k, []) for k in ("titles", "topics", "extracted", "extracted_topics")}}
     save_history(updated)
     try:
-        video_id = upload_scheduled_video(OUT, title, description, tags, publish_at=publish_time(hour))
+        video_id = upload_scheduled_video(
+            OUT,
+            title,
+            description,
+            tags,
+            publish_at=publish_time(hour, allowed_days)
+        )
     except NotUploaded:
         save_history({**memory, "uploading": ""})  # nothing reached YouTube: keep the idea
         raise
