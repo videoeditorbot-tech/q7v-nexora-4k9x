@@ -194,6 +194,18 @@ def test_calendar(monkeypatch):
     with pytest.raises(RuntimeError):
         publish_calendar.load()
 
+def test_short_publish_day_is_respected(monkeypatch):
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2027, 1, 1, 18, 30, tzinfo=tz)
+
+    monkeypatch.setattr(short, "datetime", FrozenDateTime)
+
+    result = short.publish_time(18, allowed_days=["mon"])
+
+    assert result == "2027-01-04T16:00:00Z"
+    
 def test_long_publish_day_is_respected(monkeypatch):
     class FrozenDateTime(datetime):
         @classmethod
