@@ -19,7 +19,6 @@ import run_pipeline
 import sequencing
 import short
 import yt_api
-
 import config
 
 class FakeChannel:
@@ -228,6 +227,8 @@ def test_short_long_episode_is_rejected(world, monkeypatch):
     assert saved[-1]["step"] == "NEW"
     assert "موضوع جديد" in saved[-1]["history"]
     assert saved[-1]["rejected"][1] == 1
+
+
 # ---------- quality gate ----------
 def test_quality_gate(monkeypatch):
     assert quality.review("ع", "نص", [], lambda p, c: c(judge(8)))["passed"]
