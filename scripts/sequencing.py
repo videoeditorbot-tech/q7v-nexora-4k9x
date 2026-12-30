@@ -30,6 +30,6 @@ def next_for(video_id: str, videos: dict) -> str | None:
     this = videos[video_id]
     later = [dict(v, id=i) for i, v in videos.items()
              if v.get("format") == "long" and v.get("published_at", "") > this.get("published_at", "")]
-    later.sort(key=lambda v: v["published_at"], reverse=True)  # the soonest one wins a tie
+    later.sort(key=lambda v: v["published_at"])  # the soonest one wins a tie
     found = related(this, later, 1)
     return found[0]["id"] if found else None
