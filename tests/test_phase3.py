@@ -19,7 +19,7 @@ import run_pipeline
 import sequencing
 import short
 import yt_api
-
+import config
 
 class FakeChannel:
     """Playlists that remember what was written to them."""
