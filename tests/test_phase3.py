@@ -193,7 +193,40 @@ def test_calendar(monkeypatch):
     with pytest.raises(RuntimeError):
         publish_calendar.load()
 
+def test_long_publish_day_is_respected(monkeypatch):
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2027, 1, 1, 12, tzinfo=tz)
 
+    monkeypatch.setattr(config, "datetime", FrozenDateTime)
+
+    result = config.target_publish_iso_cairo(
+        12,
+        allowed_days=["mon"]
+    )
+
+    assert result == "2027-01-04T10:00:00Z"
+
+
+def test_short_long_episode_is_rejected(world, monkeypatch):
+    saved = []
+    monkeypatch.setattr(run_pipeline, "save_state", lambda state: saved.append(state))
+
+    state = {
+        "step": "MAKING",
+        "history": ["موضوع قديم"],
+        "episodes": [],
+        "titles": [],
+        "published_on": "",
+        "outline": {"topic": "موضوع جديد"},
+        "scenes": [{"seconds": 120}],
+    }
+
+    assert not run_pipeline.top_up_seconds(state)
+    assert saved[-1]["step"] == "NEW"
+    assert "موضوع جديد" in saved[-1]["history"]
+    assert saved[-1]["rejected"][1] == 1
 # ---------- quality gate ----------
 def test_quality_gate(monkeypatch):
     assert quality.review("ع", "نص", [], lambda p, c: c(judge(8)))["passed"]
