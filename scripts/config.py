@@ -30,13 +30,32 @@ MIN_MINUTES = float(_env("MIN_MINUTES", "5"))
 ASSETS_DIR = os.path.join(os.path.dirname(__file__), "..", "assets")
 
 
-def today_cairo_str() -> str:
-    return datetime.now(CAIRO).strftime("%Y-%m-%d")
-
-
-def target_publish_iso_cairo(hour: int, minute: int = 0) -> str:
+def target_publish_iso_cairo(
+    hour: int,
+    minute: int = 0,
+    allowed_days: list[str] | None = None
+) -> str:
     now = datetime.now(CAIRO)
-    target = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    target = now.replace(
+        hour=hour, minute=minute, second=0, microsecond=0
+    )
+
     if target <= now + timedelta(minutes=30):
         target += timedelta(days=1)
-    return target.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    if allowed_days is not None:
+        if not allowed_days:
+            raise RuntimeError("No allowed publishing days configured")
+
+        days = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+        for _ in range(7):
+            if days[target.weekday()] in allowed_days:
+                break
+            target += timedelta(days=1)
+        else:
+            raise RuntimeError("Could not find an allowed publishing day")
+
+    return target.astimezone(timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
