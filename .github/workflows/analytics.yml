@@ -25,6 +25,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: phase-3-growth
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -32,7 +34,7 @@ jobs:
       - run: pip install -r requirements.txt
       - name: Collect and report
         env:
-          COMMAND: ${{ inputs.command || 'auto' }}
+          COMMAND: ${{ inputs.command || 'stats' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_STATE_CHAT_ID: ${{ secrets.TG_STATE_CHAT_ID }}
@@ -42,8 +44,8 @@ jobs:
           YT_ANALYTICS_TOKEN_JSON: ${{ secrets.YT_ANALYTICS_TOKEN_JSON }}
           PLAYLISTS_JSON: ${{ vars.PLAYLISTS_JSON }}
           YT_MANAGE_TOKEN_JSON: ${{ secrets.YT_MANAGE_TOKEN_JSON }}
-          PLAYLIST_SYNC: ${{ vars.PLAYLIST_SYNC }}
-          UPDATE_OLD_DESCRIPTIONS: ${{ vars.UPDATE_OLD_DESCRIPTIONS }}
+          PLAYLIST_SYNC: "false"
+          UPDATE_OLD_DESCRIPTIONS: "false"
           PUBLISH_CALENDAR: ${{ vars.PUBLISH_CALENDAR }}
           PUBLISH_HOUR: ${{ vars.PUBLISH_HOUR }}
           SHORT_PUBLISH_HOUR: ${{ vars.SHORT_PUBLISH_HOUR }}
