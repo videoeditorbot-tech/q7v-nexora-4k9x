@@ -17,8 +17,7 @@ from qc import verify_metadata, verify_scenes, verify_thumbnail, verify_video
 from looks import look
 from renderer import Studio, volume
 from props_words import prop_for
-from storyboard_gen import (MIN_WORDS, RULES, cast_of, edit_episode, lengthen, library, make_outline, similar,
-                            word_count, write_scene)
+from storyboard_gen import (RULES, cast_of, edit_episode, library, make_outline, similar, write_scene)
 from tg_vault import download_file_by_id, load_state, save_state, send_document, send_video
 from yt_upload import NotUploaded, set_thumbnail, upload_scheduled_video
 
