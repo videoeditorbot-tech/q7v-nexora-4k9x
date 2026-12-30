@@ -239,6 +239,7 @@ def test_short_end_to_end(world, monkeypatch, source):
     memory = json.loads(world.pinned["shorts.json"])
     key, other = ("topics", "extracted_topics") if source == "new" else ("extracted_topics", "topics")
     assert memory[key] == ["المصاريف الصغيرة"] and not memory.get(other)
+    assert memory["videos"][0]["video_id"] == "vid1"
     assert ("youtu.be/ep3" in uploads[0]["description"]) == (source == "episode")
     assert any("Related video" in m for m in world.messages) == (source == "episode")
     short.run("full", source)
@@ -266,6 +267,7 @@ def test_episode_end_to_end(world, monkeypatch):
     assert state["step"] == "DONE" and state["video_id"] == "vid1" and uploads[1] == "thumbnail"
     assert video["title"] == "فين محفظة عمر؟" and "0:00 محطة رقم 0" in video["description"]
     assert state["episodes"][0]["scenes"] and state["titles"] == [video["title"]]
+    assert state["episodes"][0]["thumb"]["layout"] and len(state["episodes"][0]["timeline"]) > 3
     run_pipeline.run("full")
     assert len(uploads) == 2  # same day: nothing new
     shutil.copy(run_pipeline.OUT, "/tmp/review_episode.mp4")

@@ -53,4 +53,6 @@ jobs:
           SHORT_PUBLISH_HOUR: ${{ vars.SHORT_PUBLISH_HOUR }}
           SHORT_SOURCE: ${{ (inputs.source != 'default' && inputs.source) || vars.SHORT_SOURCE }}
           PLAYLISTS_JSON: ${{ vars.PLAYLISTS_JSON }}
+          TG_ANALYTICS_CHAT_ID: ${{ secrets.TG_ANALYTICS_CHAT_ID }}
+          USE_ANALYTICS_GUIDANCE: ${{ vars.USE_ANALYTICS_GUIDANCE }}
         run: python scripts/short.py --mode "$MODE"

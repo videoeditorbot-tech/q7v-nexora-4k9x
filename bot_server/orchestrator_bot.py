@@ -28,10 +28,29 @@ async def run_publish(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     await update.message.reply_text(trigger_workflow("full"))
 
+REPORTS = ["stats", "top_videos", "watchtime", "subscribers", "best_topics", "content_ideas", "weekly_report"]
+
+def trigger_report(command: str) -> str:
+    url = f"https://api.github.com/repos/{GH_REPO}/actions/workflows/analytics.yml/dispatches"
+    r = requests.post(
+        url,
+        headers={"Authorization": f"Bearer {GH_TOKEN}", "Accept": "application/vnd.github+json"},
+        json={"ref": "main", "inputs": {"command": command}},
+        timeout=20,
+    )
+    return "بجهز التقرير، هيوصلك خلال دقيقة أو اتنين" if r.status_code == 204 else f"فشل: {r.status_code} {r.text}"
+
+async def run_report(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID:
+        return
+    command = update.message.text.split()[0].lstrip("/").split("@")[0].lower()
+    await update.message.reply_text(trigger_report(command))
+
 def main():
     app = ApplicationBuilder().token(BOT_TOKEN).build()
     app.add_handler(CommandHandler("gen", run_gen))
     app.add_handler(CommandHandler("publish", run_publish))
+    app.add_handler(CommandHandler(REPORTS, run_report))
     app.run_polling(drop_pending_updates=True)
 
 if __name__ == "__main__":

@@ -16,6 +16,7 @@ from config import CAIRO, CHANNEL_NAME, TG_ASSETS_CHAT_ID
 from gemini import QuotaExhausted, ask_json, speak
 from extract import next_moment, write_from_episode
 from guard import notify, preflight
+from guidance import guidance
 from packaging import clean_tags, safe_text
 from qc import verify_metadata, verify_video
 from series import SERIES, playlist_link
@@ -43,7 +44,9 @@ def save_history(memory: dict) -> None:
 
 def write_script(history: list, lib: dict, titles: list = ()) -> dict:
     kind = KINDS[len(history) % len(KINDS)]
-    return ask_json(short_prompt(kind, history, lib), lambda d: check_short(d, history, lib, titles))
+    prompt, extra = short_prompt(kind, history, lib), guidance("short")
+    script = ask_json(f"{prompt}\n{extra}" if extra else prompt, lambda d: check_short(d, history, lib, titles))
+    return {**script, "kind": kind}
 
 
 def choose_script(memory: dict, lib: dict, source: str) -> dict:
@@ -222,7 +225,11 @@ def run(mode: str, source: str = "new") -> None:
         save_history({**memory, "uploading": ""})  # nothing reached YouTube: keep the idea
         raise
     print(f"Uploaded: https://youtube.com/shorts/{video_id}")
-    save_history({**updated, "uploading": "", "published_on": today})
+    record = {"video_id": video_id, "title": title, "topic": script["topic"], "series": script.get("series", ""),
+              "kind": script.get("kind", ""), "source": (script.get("source") or {}).get("video_id", ""),
+              "date": today}
+    save_history({**updated, "uploading": "", "published_on": today,
+                  "videos": (memory.get("videos", []) + [record])[-200:]})
     if script.get("source"):
         notify(f"🔗 ضيف Related video للشورت من YouTube Studio:\nالشورت: https://youtube.com/shorts/{video_id}\n"
                f"الحلقة: https://youtu.be/{script['source']['video_id']}")

@@ -50,4 +50,6 @@ jobs:
           PUBLISH_HOUR: ${{ vars.PUBLISH_HOUR }}
           MIN_MINUTES: ${{ vars.MIN_MINUTES }}
           PLAYLISTS_JSON: ${{ vars.PLAYLISTS_JSON }}
+          TG_ANALYTICS_CHAT_ID: ${{ secrets.TG_ANALYTICS_CHAT_ID }}
+          USE_ANALYTICS_GUIDANCE: ${{ vars.USE_ANALYTICS_GUIDANCE }}
         run: python scripts/run_pipeline.py --mode "$MODE"

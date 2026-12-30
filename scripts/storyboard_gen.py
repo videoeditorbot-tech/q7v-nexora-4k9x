@@ -4,6 +4,7 @@ import glob
 import os
 import re
 
+from guidance import guidance
 from config import ASSETS_DIR, CHANNEL_THEME, EPISODE_TOPIC, MIN_MINUTES
 from gemini import QuotaExhausted, ask_json
 from guard import good_image
@@ -156,7 +157,8 @@ def make_outline(history: list, lib: dict, series: str = "") -> dict:
         d["format"], d["series"] = style, series
         return d
 
-    return ask_json(f"""اعمل خطة حلقة يوتيوب كرتون مدتها {MINUTES} دقايق عن: {topic}.
+    lessons = guidance("long")  # empty unless switched on
+    return ask_json((f"{lessons}\n\n" if lessons else "") + f"""اعمل خطة حلقة يوتيوب كرتون مدتها {MINUTES} دقايق عن: {topic}.
 ممنوع تكرار المواضيع دي: {history[-30:]}
 {CONTENT_RULES}
 {CLARITY}
