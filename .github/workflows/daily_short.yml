@@ -12,6 +12,12 @@ on:
         default: "preview"
         type: choice
         options: [preview, full]
+      source:
+        description: "default = إعداد SHORT_SOURCE ، new = فكرة جديدة ، episode = من حلقة منشورة ، alternate = بالتبادل"
+        required: false
+        default: "default"
+        type: choice
+        options: [default, new, episode, alternate]
 
 permissions:
   contents: read
@@ -45,4 +51,6 @@ jobs:
           YT_TOKEN_JSON: ${{ secrets.YT_TOKEN_JSON }}
           CHANNEL_NAME: ${{ vars.CHANNEL_NAME }}
           SHORT_PUBLISH_HOUR: ${{ vars.SHORT_PUBLISH_HOUR }}
+          SHORT_SOURCE: ${{ (inputs.source != 'default' && inputs.source) || vars.SHORT_SOURCE }}
+          PLAYLISTS_JSON: ${{ vars.PLAYLISTS_JSON }}
         run: python scripts/short.py --mode "$MODE"

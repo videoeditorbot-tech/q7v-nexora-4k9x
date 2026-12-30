@@ -11,14 +11,19 @@ from datetime import datetime, timedelta, timezone
 from PIL import Image, ImageDraw
 
 import sfx
-from cards import pick, title_layer
+from cards import title_layer
 from config import CAIRO, CHANNEL_NAME, TG_ASSETS_CHAT_ID
 from gemini import QuotaExhausted, ask_json, speak
-from guard import check_video, notify, preflight
+from extract import next_moment, write_from_episode
+from guard import notify, preflight
+from packaging import clean_tags, safe_text
+from qc import verify_metadata, verify_video
+from series import SERIES, playlist_link
 from props_words import prop_for
 from renderer import clean, cutout, lip_sync, person_height, volume
-from storyboard_gen import BANNED, CONTENT_RULES, MENTIONS, library, similar, wrong_names
-from tg_vault import load_pinned, send_document, send_video
+from shortscript import check_short, short_prompt
+from storyboard_gen import library
+from tg_vault import load_pinned, load_state, send_document, send_video
 
 W, H, FPS = 720, 1280, 15
 ATTEMPTS = 3
@@ -36,58 +41,43 @@ def save_history(memory: dict) -> None:
     send_document(TG_ASSETS_CHAT_ID, "shorts.json", json.dumps(memory, ensure_ascii=False).encode(), pin=True)
 
 
-def write_script(history: list, lib: dict) -> dict:
+def write_script(history: list, lib: dict, titles: list = ()) -> dict:
     kind = KINDS[len(history) % len(KINDS)]
-    chars = {n: sorted(p) for n, p in lib["characters"].items()}
+    return ask_json(short_prompt(kind, history, lib), lambda d: check_short(d, history, lib, titles))
 
-    def check(d):
-        shots = []
-        for s in d["shots"]:
-            text = str(s.get("text", "")).strip()
-            if not text:
-                continue
-            bg = s.get("bg") if s.get("bg") in lib["backgrounds"] else random.choice(list(lib["backgrounds"]))
-            cast = [[c["name"], c.get("pose", "idle")] for c in s.get("chars") or [] if c.get("name") in chars][:2]
-            prop = prop_for(text, lib["props"])
-            shots.append({"text": text, "bg": bg, "chars": cast, "prop": prop})
-        if len(shots) < 5:
-            raise ValueError("need at least 5 shots")
-        if len(shots[0]["text"].split()) > 7:
-            raise ValueError("the opening sentence is too long")
-        if "؟" not in shots[-1]["text"] and "?" not in shots[-1]["text"]:
-            raise ValueError("the Short must end with a question")
-        for s in shots:
-            if "الحمام" in s["text"] and "bathroom" in lib["backgrounds"]:
-                s["bg"] = "bathroom"
-        words = sum(len(s["text"].split()) for s in shots)
-        if not 35 <= words <= 75:  # about 20 to 30 seconds
-            raise ValueError(f"short script has {words} words")
-        found = [w for w in BANNED if w in json.dumps(d, ensure_ascii=False)]
-        if found:
-            raise ValueError(f"sensitive topic: {found}")
-        if wrong_names(json.dumps(d, ensure_ascii=False), list(MENTIONS)):
-            raise ValueError("a name that is not allowed")
-        if similar(str(d["topic"]), history):
-            raise ValueError("this topic was already used")
-        return {"topic": str(d["topic"]), "title": str(d["title"]), "hook": str(d["hook"]), "shots": shots}
 
-    prompt = f"""اكتب فيديو يوتيوب شورت كرتون بالعامية المصرية، نوعه "{kind}"، عن المال أو مهارات الحياة اليومية.
-{CONTENT_RULES}
-ممنوع تكرار: {history[-40:]}
-من 45 لـ 60 كلمة، 6 لقطات قصيرة.
-اللقطة 1: خطاف من 3 لـ 6 كلمات بس، يصدم أو يثير الفضول على طول، من غير مقدمة.
-اللقطة 2 أو 3 بالكتير: اكشف الإجابة أو المفاجأة (خلال أول 7 ثواني).
-اللقطات 4 و5: معلومة زيادة أو نتيجة غير متوقعة (صحيحة، من غير أرقام مخترعة).
-اللقطة 6: سؤال محدد للمشاهد يرد عليه في التعليقات، مش نصيحة عامة.
-الخلفية تبقى مناسبة للكلام (الحنفية في bathroom أو kitchen).
-غير تعبير الشخصية (pose) في كل لقطة. جمل عامية سليمة ومفهومة.
-ممنوع تذكر معلومة تاريخية أو أصل كلمة إلا لو مشهورة ومؤكدة.
-backgrounds={list(lib['backgrounds'])}
-characters(name: poses)={chars}
-ممنوع تماماً اسم سلمى أو مرسي.
-كل شخصية ليها اسم ثابت: omar=عمر، gedo=جدو، teta=تيتا، yassin=ياسين، salma=ريم، mona=منى، baba=عم أحمد.
-ارجع JSON واحد: {{"topic": str, "title": str, "hook": "من 2 لـ 5 كلمات", "shots":[{{"text": str, "bg": str, "chars": [{{"name": str, "pose": str}}]}}]}}"""
-    return ask_json(prompt, check)
+def choose_script(memory: dict, lib: dict, source: str) -> dict:
+    """source: new, episode, or alternate. Falls back to a new idea when no episode is ready."""
+    made = len(memory["topics"]) + len(memory.get("extracted_topics", []))
+    if source == "episode" or (source == "alternate" and made % 2):
+        try:
+            moment = next_moment(load_state().get("episodes", []), memory.get("extracted", []))
+            if moment:
+                return write_from_episode(moment, memory.get("extracted_topics", []), lib, memory.get("titles", []))
+            print("No published episode moment is ready, writing a new Short.")
+        except QuotaExhausted:
+            raise
+        except RuntimeError as exc:
+            print(f"Could not use an episode: {str(exc)[:200]}")
+    return write_script(memory["topics"], lib, memory.get("titles", []))
+
+
+def transition(frame: Image.Image, previous: Image.Image, shot: int, f: int) -> Image.Image:
+    """A quarter of a second between shots: slide, punch-in or flash, in turn."""
+    length = FPS // 4
+    if previous is None or f >= length:
+        return frame
+    left = 1 - (f + 1) / (length + 1)
+    if shot % 3 == 1:  # the new shot slides in over the old one
+        out = previous.copy()
+        out.paste(frame, (round(W * left * left), 0))
+        return out
+    if shot % 3 == 2:  # punch in
+        zoom = 1 + 0.18 * left
+        cw, ch = W / zoom, H / zoom
+        return frame.resize((W, H), Image.Resampling.BILINEAR,
+                            box=((W - cw) / 2, (H - ch) / 2, (W + cw) / 2, (H + ch) / 2))
+    return Image.blend(frame, Image.new("RGB", (W, H), "white"), 0.6 * left)
 
 
 def chunks(text: str, size: int = 4) -> list:
@@ -113,7 +103,7 @@ def render(script: dict, lib: dict) -> None:
         "-preset", "superfast", "-crf", "23", "-pix_fmt", "yuv420p", "-r", "30",
         "-af", "loudnorm=I=-14:TP=-1.5", "-ar", "48000", "-c:a", "aac", "-b:a", "128k",
         "-movflags", "+faststart", "-shortest", OUT], stdin=subprocess.PIPE)
-    start, done = 0, 0
+    start, done, previous = 0, 0, None
     for n, shot in enumerate(script["shots"]):
         done += len(shot["text"])
         end = round(total * done / letters)
@@ -149,8 +139,13 @@ def render(script: dict, lib: dict) -> None:
             else:
                 frame.paste(words, ((W - words.width) // 2, 150), words)
             # a thin bar shows the Short is almost over, so people stay to the end
+            clean_frame = frame
+            frame = transition(frame, previous, n, f)
+            if frame is clean_frame:
+                frame = frame.copy()
             ImageDraw.Draw(frame).rectangle([0, 0, W * (start + f + 1) / total, 9], fill=(255, 201, 40))
             proc.stdin.write(frame.tobytes())
+        previous = clean_frame
         start = end
     proc.stdin.close()
     if proc.wait():
@@ -179,7 +174,18 @@ def publish_time() -> str:
     return target.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def run(mode: str) -> None:
+def short_description(script: dict) -> str:
+    parts = [script["title"], script["shots"][-1]["text"]]
+    if script.get("source"):
+        parts.append(f"من حلقة: {script['source']['title']}\nhttps://youtu.be/{script['source']['video_id']}")
+    series = script.get("series", "")
+    if series in SERIES:
+        parts.append(f"{SERIES[series]['name']}\n{playlist_link(series)}".strip())
+    parts.append(f"اشترك في {CHANNEL_NAME or 'القناة'} للمزيد")
+    return safe_text("\n\n".join(parts + ["#Shorts"]))
+
+
+def run(mode: str, source: str = "new") -> None:
     lib, memory = library(), load_history()
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     if mode == "full" and memory["published_on"] == today:
@@ -188,38 +194,51 @@ def run(mode: str) -> None:
     if mode == "full" and memory.get("uploading") == today:
         notify("⚠️ رفع الشورت ماتأكدش. بص في YouTube Studio. مش هحاول تاني النهارده عشان مايتكررش.")
         return
-    script = write_script(memory["topics"], lib)
+    script = choose_script(memory, lib, source)
     speak(" ".join(s["text"] for s in script["shots"]), VOICE, "energetic, fast and curious")
     add_effects(script)
     render(script, lib)
-    check_video(OUT, 10)
     send_video(OUT, f"{'تجربة ' if mode == 'preview' else ''}شورت: {script['title']}")
+    title = f"{script['title'][:90]} #Shorts"
+    description = short_description(script)
+    tags = clean_tags(["Shorts", "كرتون", *script.get("tags", [])])
+    verify_video(OUT, 10, 60, (1080, 1920))
+    verify_metadata(title, description, tags)
     if mode == "preview":
         return
     from yt_upload import NotUploaded, upload_scheduled_video
 
-    description = f"{script['title']}\n{CHANNEL_NAME}\n#Shorts"
     # written down before uploading: if this can't be saved, nothing is uploaded
-    memory = {**memory, "topics": memory["topics"] + [script["topic"]], "uploading": today}
-    save_history(memory)
+    updated = {**memory, "uploading": today, "titles": (memory.get("titles", []) + [script["title"]])[-90:]}
+    if script.get("source"):  # extracted Shorts keep their own history
+        updated["extracted"] = memory.get("extracted", []) + [script["source"]["moment"]]
+        updated["extracted_topics"] = memory.get("extracted_topics", []) + [script["topic"]]
+    else:
+        updated["topics"] = memory["topics"] + [script["topic"]]
+    save_history(updated)
     try:
-        video_id = upload_scheduled_video(OUT, f"{script['title'][:90]} #Shorts", description,
-                                          ["Shorts", "كرتون"], publish_at=publish_time())
+        video_id = upload_scheduled_video(OUT, title, description, tags, publish_at=publish_time())
     except NotUploaded:
-        save_history({**memory, "uploading": ""})
+        save_history({**memory, "uploading": ""})  # nothing reached YouTube: keep the idea
         raise
     print(f"Uploaded: https://youtube.com/shorts/{video_id}")
-    save_history({**memory, "uploading": "", "published_on": today})
+    save_history({**updated, "uploading": "", "published_on": today})
+    if script.get("source"):
+        notify(f"🔗 ضيف Related video للشورت من YouTube Studio:\nالشورت: https://youtube.com/shorts/{video_id}\n"
+               f"الحلقة: https://youtu.be/{script['source']['video_id']}")
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", choices=["preview", "full"], default="preview")
-    mode = parser.parse_args().mode
+    parser.add_argument("--source", choices=["new", "episode", "alternate"],
+                        default=os.environ.get("SHORT_SOURCE", "").strip() or "new")
+    args = parser.parse_args()
+    mode = args.mode
     for attempt in range(1, ATTEMPTS + 1):
         try:
             preflight()
-            run(mode)
+            run(mode, args.source)
             return
         except QuotaExhausted as exc:
             notify("⏳ حصة Gemini المجانية خلصت، هنحاول في التشغيلة الجاية.")

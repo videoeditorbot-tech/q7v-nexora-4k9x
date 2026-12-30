@@ -4,16 +4,17 @@ import glob
 import os
 import re
 
-from config import ASSETS_DIR, CHANNEL_THEME, EPISODE_TOPIC
+from config import ASSETS_DIR, CHANNEL_THEME, EPISODE_TOPIC, MIN_MINUTES
 from gemini import QuotaExhausted, ask_json
 from guard import good_image
 from props_words import prop_for
+from series import SERIES, pick_series
 
 MINUTES = int(os.environ.get("EPISODE_MINUTES", "").strip() or 8)
 SCENES = max(5, round(MINUTES * 0.85))
 RULES = 10  # raise this after changing the rules, so a saved old episode is dropped
-MIN_WORDS = 850  # whole story: comfortably more than 5 minutes of narration
-SCENE_WORDS, LAST_WORDS = 100, 40  # a shorter scene is rejected
+MIN_WORDS = round(170 * MIN_MINUTES)  # comfortably more than the minimum length
+SCENE_WORDS, LAST_WORDS = round(20 * MIN_MINUTES), 40  # a shorter scene is rejected
 
 FIRST_TOPIC = "ماذا لو اختفى المال وعدنا للمقايضة؟"
 # one style per episode, in order, so two episodes in a row never feel the same: (name, how to tell it)
@@ -109,20 +110,39 @@ CLARITY = """قواعد الوضوح: قصة واحدة بس، بطلها عاي
 يفهمه طفل. كل جملة لازم تضيف حاجة جديدة، وممنوع تعيد فكرة أو موقف اتقال. ممنوع أسماء غير أسماء الشخصيات المكتوبة."""
 
 
-def make_outline(history: list, lib: dict) -> dict:
+# openings that waste the first five seconds
+INTRO_WORDS = ("أهلا", "أهلاً", "مرحبا", "السلام عليكم", "ازيكم", "إزيكم", "النهارده هنحكي", "النهاردة هنحكي",
+               "في الحلقة دي", "في حلقة النهارده", "يا أصدقائي", "تعالوا نحكي", "كان يا ما كان")
+HOOK_WORDS = 14  # about five seconds of narration
+
+
+def weak_opening(text: str) -> bool:
+    first = re.split(r"[.!؟?…]", text.strip())[0]
+    return any(first.startswith(w) for w in INTRO_WORDS) or len(first.split()) > HOOK_WORDS
+
+
+def make_outline(history: list, lib: dict, series: str = "") -> dict:
     # the first episode is always a "what if"
     style, how = FORMATS[len(history) % len(FORMATS)]
     idea = f"موضوع جديد عن {CHANNEL_THEME} أو مهارات الحياة اليومية، بأسلوب '{style}': {how} (المثال للتوضيح، اختار موضوع مختلف)"
     topic = EPISODE_TOPIC or (idea if history else FIRST_TOPIC)
     people = {n: f"{NAMES.get(n, n)} ({ABOUT.get(n, '')})" for n in lib["characters"]}
+    series = series or pick_series(len(history), lib["characters"])
+    needs = SERIES[series]["needs"]
 
     def check(d):
         if len(d["scenes"]) < SCENES or not all((d["title_ar"], d["description_ar"], d["topic"], d["goal"])):
             raise ValueError("outline too short")
         d["scenes"] = [str(x) for x in d["scenes"][:SCENES]]
         d["cast"] = [n for n in d["cast"] if n in lib["characters"]][:3]
+        if needs and needs not in d["cast"]:
+            d["cast"] = [needs, *d["cast"]][:3]
         if not d["cast"]:
             raise ValueError("no cast")
+        # optional fields: a missing one never costs a retry
+        d["hook"], d["promise"] = str(d.get("hook", "")), str(d.get("promise", ""))
+        labels = d.get("chapters")
+        d["chapters"] = [str(x).strip() for x in labels] if isinstance(labels, list) else []
         everything = " ".join([d["topic"], d["title_ar"], d["description_ar"], *d["scenes"]])
         d["roles"] = str(d.get("roles", ""))
         strangers = wrong_names(" ".join([everything, d["goal"], d["roles"]]), d["cast"])
@@ -133,7 +153,7 @@ def make_outline(history: list, lib: dict) -> dict:
             raise ValueError(f"sensitive topic: {found}")
         if not EPISODE_TOPIC and (similar(d["topic"], history) or similar(d["title_ar"], history)):
             raise ValueError("this topic was already used")
-        d["format"] = style
+        d["format"], d["series"] = style, series
         return d
 
     return ask_json(f"""اعمل خطة حلقة يوتيوب كرتون مدتها {MINUTES} دقايق عن: {topic}.
@@ -141,13 +161,18 @@ def make_outline(history: list, lib: dict) -> dict:
 {CONTENT_RULES}
 {CLARITY}
 أسلوب الحلقة "{style}": {how}
+السلسلة "{SERIES[series]['name']}": {SERIES[series]['how']}{f" (لازم {NAMES[needs]} يكون من الشخصيات)" if needs else ""}
+بناء الحلقة: أول المشاهد يوضح الصراع، النص أحداث بتكبر وفيها مفاجأتين على الأقل، قبل الآخر كشف السبب، والآخر حل مُرضي.
+المفاجآت لازم تكون منطقية ومتمهد لها. ممنوع مشاهد حشو لمجرد التطويل.
+hook: أول جملة في الحلقة، أقل من {HOOK_WORDS} كلمة، فيها المشكلة نفسها. promise: العنوان بيوعد المشاهد بإيه، والنهاية لازم تحققه.
+chapters: عنوان قصير (2 لـ 4 كلمات) لكل مشهد من غير حرق المفاجآت.
 اختار شخصيتين أو 3 بالكتير من دول: {people}
 المشهد الأول هو الحدث نفسه من غير تمهيد. كل مشهد بعده حدث مختلف تماماً يقرب البطل أو يبعده عن هدفه،
 كل ملخص نتيجة مباشرة للي قبله (عشان كده... / لكن...)، ونفس المشكلة والهدف مكملين لحد النهاية.
 اكتب أسامي الشخصيات بالحرف زي ما هي في القايمة وممنوع أي اسم تاني.
 والمشهد الأخير حل المشكلة ودرس قصير. ممنوع مشهدين بنفس النوع من المواقف.
 ارجع JSON: {{"topic": str, "title_ar": str, "thumb_ar": "عنوان قصير جداً ومشوق من 3 لـ 5 كلمات", "description_ar": str,
-"tags": [str], "goal": "البطل عايز إيه", "roles": "كل شخصية مين وعلاقتها بالبطل، في سطر", "cast": ["اسم إنجليزي من القايمة"],
+"tags": [str], "goal": "البطل عايز إيه", "hook": str, "promise": str, "chapters": [str], "roles": "كل شخصية مين وعلاقتها بالبطل، في سطر", "cast": ["اسم إنجليزي من القايمة"],
 "scenes": [{SCENES} ملخصات، كل ملخص حدث واحد محدد]}}""", check)
 
 
@@ -155,6 +180,8 @@ def write_scene(outline: dict, k: int, lib: dict, earlier: list, later: list = (
     """Write scene k, or rewrite it longer when old is given. A short scene is retried whole."""
     last = k == len(outline["scenes"]) - 1
     size, enough = ("من 60 لـ 80", LAST_WORDS) if last else ("من 140 لـ 170", SCENE_WORDS)
+    if not last and MIN_MINUTES < 5:  # a shorter minimum also means shorter scenes, no padding
+        size = f"من {round(28 * MIN_MINUTES)} لـ {round(34 * MIN_MINUTES)}"
     longer = ""
     if old:
         now = word_count(old)
@@ -168,11 +195,15 @@ def write_scene(outline: dict, k: int, lib: dict, earlier: list, later: list = (
     after = "" if last else f"المشهد اللي بعده: {outline['scenes'][k + 1]}. اختم بجملة تمهد له من غير ما تحكي أحداثه."
     fixed = "، ".join(names.values())
     if k == 0:
-        role = "ابدأ بالحدث من أول جملة من غير تحية ولا تعريف، وخلي المشاهد يعرف البطل عايز إيه في أول 4 جمل."
+        role = ("ابدأ بالحدث من أول جملة من غير تحية ولا تعريف، وخلي المشاهد يعرف البطل عايز إيه في أول 4 جمل. "
+                f"أول جملة خطاف قوي أقل من {HOOK_WORDS} كلمة، قريب من: {outline.get('hook', '')}")
     elif last:
-        role = "ده الختام: الحل، ودرس في جملة واحدة. ممنوع تطلب اشتراك."
+        role = (f"ده الختام: الحل اللي يحقق الوعد ده: {outline.get('promise', '')}. ودرس في جملة واحدة، "
+                "وآخر جملة دعوة طبيعية لحكاية تانية من غير ما تخترع عنوانها أو تحدد ميعادها. ممنوع تطلب اشتراك.")
     else:
         role = "ابدأ بجملة ربط قصيرة بالمشهد اللي قبله، وبعدين الحدث الجديد."
+
+    rejected = []
 
     def check(d):
         shots = []
@@ -191,6 +222,9 @@ def write_scene(outline: dict, k: int, lib: dict, earlier: list, later: list = (
         shots = drop_repeats(shots, [*earlier, *later])  # count only what will really be said
         if sum(bool(FUSHA.search(x["text"])) for x in shots) > 3:
             raise ValueError("write in Egyptian colloquial, not formal Arabic")
+        if k == 0 and shots and weak_opening(shots[0]["text"]) and len(rejected) < 2:
+            rejected.append(1)  # ask twice for a better hook, but never block the episode over it
+            raise ValueError("weak opening: start with a short sentence that states the conflict")
         if word_count(shots) < enough:
             raise ValueError("scene too short")
         return {"shots": shots}
@@ -210,7 +244,7 @@ def write_scene(outline: dict, k: int, lib: dict, earlier: list, later: list = (
 {longer}
 {CLARITY}
 {CONTENT_RULES}
-مهم جداً: الحلقة كلها ممنوع تقل عن 5 دقايق كلام، فالتزم بعدد كلمات المشهد ومتقصرش عنه.
+مهم جداً: الحلقة كلها ممنوع تقل عن {MIN_MINUTES:g} دقايق كلام، فالتزم بعدد كلمات المشهد ومتقصرش عنه.
 المطلوب {size} كلمة، كل لقطة جملة من 8 لـ 16 كلمة، من غير إيموجي أو إرشادات إخراج.
 عامية مصرية بس. ممنوع الفصحى زي: التي، الذي، عندما، لكنها، سوف. قول: اللي، لما، بس.
 chars ممنوع تبقى فاضية، و name لازم يكون الاسم الإنجليزي من القايمة.
@@ -284,7 +318,8 @@ def edit_episode(scenes: list, lib: dict, cast: list) -> None:
 وحول أي سطر فصحى لعامية مصرية. وصلح كمان أي سطر بيناقض اللي قبله (مكان، مبلغ، حاجة، علاقة بين شخصيتين).
 3) راجع بداية ونهاية كل مشهد: لو أول جملة مش مربوطة باللي قبلها أو آخر جملة مش ماشية مع اللي بعدها، صلحها في fix.
 4) الأسماء الصح هي: {fixed}. أي اسم متغير أو جديد صلحه في fix. ماتمسحش سطر لو مسحه هيقطع تسلسل الأحداث.
-مهم: الحلقة ممنوع تقل عن 5 دقايق، فامسح المكرر بس ومتقصرش السطور وانت بتصلحها.
+5) أول سطر خطاف قصير من غير مقدمة، خليه كده.
+مهم: الحلقة ممنوع تقل عن {MIN_MINUTES:g} دقايق، فامسح المكرر بس ومتقصرش السطور وانت بتصلحها.
 ارجع JSON: {{"delete": [int], "fix": {{"رقم": "السطر"}}}}""", check)
     except Exception as exc:
         print(f"Editor pass skipped: {str(exc)[:150]}")

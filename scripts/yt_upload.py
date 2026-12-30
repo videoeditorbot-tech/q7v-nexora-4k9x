@@ -29,8 +29,9 @@ def upload_scheduled_video(video_path: str, title: str, description: str, tags: 
 
     body = {
         "snippet": {
-            "title": title[:100],
-            "description": description[:4900],
+            "title": title.replace("<", "").replace(">", "")[:100],
+            # the limit is 5000 bytes, and Arabic letters take two
+            "description": description.replace("<", "").replace(">", "").encode()[:4900].decode("utf-8", "ignore"),
             "tags": tags[:20],
             "categoryId": "24",
         },

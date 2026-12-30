@@ -48,4 +48,6 @@ jobs:
           CHANNEL_NAME: ${{ vars.CHANNEL_NAME }}
           CHANNEL_THEME: ${{ vars.CHANNEL_THEME }}
           PUBLISH_HOUR: ${{ vars.PUBLISH_HOUR }}
+          MIN_MINUTES: ${{ vars.MIN_MINUTES }}
+          PLAYLISTS_JSON: ${{ vars.PLAYLISTS_JSON }}
         run: python scripts/run_pipeline.py --mode "$MODE"

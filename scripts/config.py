@@ -25,6 +25,8 @@ CHANNEL_NAME = os.environ.get("CHANNEL_NAME", "").strip()
 TTS_VOICE = _env("TTS_VOICE", "Charon")
 TEXT_MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
 TTS_MODELS = ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"]
+# the channel rule is 5 minutes; lower it to stop short stories being stretched
+MIN_MINUTES = float(_env("MIN_MINUTES", "5"))
 ASSETS_DIR = os.path.join(os.path.dirname(__file__), "..", "assets")
 
 
