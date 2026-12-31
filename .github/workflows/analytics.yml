@@ -2,8 +2,8 @@ name: Analytics
 
 on:
   # تقرير كل يوم الساعة 9 الصبح تقريباً بتوقيت مصر، ويوم الأحد تقرير أسبوعي
-#  schedule:
-#   - cron: "00 6 * * *"
+  schedule:
+   - cron: "00 6 * * *"
   workflow_dispatch:
     inputs:
       command:
