@@ -181,7 +181,7 @@ def publish_time() -> str:
 
 def run(mode: str) -> None:
     lib, memory = library(), load_history()
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    today = datetime.now(CAIRO).strftime("%Y-%m-%d")
     if mode == "full" and memory["published_on"] == today:
         print("Today's Short is already uploaded.")
         return
