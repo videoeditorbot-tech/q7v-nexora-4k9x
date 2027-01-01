@@ -122,7 +122,9 @@ HOOK_WORDS = 14  # about five seconds of narration
 FX_RULES = """إخراج الصورة (حقل fx اختياري، اكتبه بس لما الجملة محتاجاه):
 layout: "people" لو الجملة حوار أو مشاعر، "presenter" لو شخصية بتشرح حاجات، "full" لو الحاجات نفسها هي الحدث.
 show: أسامي الرسومات (من objects) اللي بتتقال في الجملة، بترتيب ذكرها. result: الرسمة اللي بتنتج منهم.
-keep: true لو نفس الحاجات اللي على الشاشة لسه بنتكلم عنها. countdown: الوقت المتبقي بالثواني لو اتقال في الجملة.
+motion: حركة كل رسمة حسب اللي بيحصل لها، مثلاً {"eggs": "drop"}. "drop" لو بتقع أو بتتحط من فوق، "slide" لو حد بيجيبها،
+"grow" لو بتظهر أو بتكبر، "shake" لو بتتهز أو بتتخلط أو بتستوي.
+keep: true لو نفس الحاجات اللي على الشاشة لسه بنتكلم عنها (حتى لو مش متسمية)، و false بس لما الكلام يسيبها خالص. countdown: الوقت المتبقي بالثواني لو اتقال في الجملة.
 values: رصيد كل شخصية لو اتقال في الجملة، مثلاً {"mona": 50}، و unit: "جنيه" أو "نقطة".
 ممنوع أي رقم مش مكتوب في الجملة نفسها."""
 
@@ -273,7 +275,7 @@ backgrounds={list(lib['backgrounds'])}
 objects={sorted(lib['props'])}
 المكان مايتغيرش إلا لو الأحداث راحت مكان تاني.
 {FX_RULES}
-ارجع JSON: {{"shots":[{{"text": str, "bg": str, "chars": [{{"name": str, "pose": str}}], "fx": {{"layout": str, "show": [str], "result": str, "keep": bool, "countdown": int, "values": {{}}, "unit": str}}}}]}}
+ارجع JSON: {{"shots":[{{"text": str, "bg": str, "chars": [{{"name": str, "pose": str}}], "fx": {{"layout": str, "show": [str], "result": str, "motion": {{}}, "keep": bool, "countdown": int, "values": {{}}, "unit": str}}}}]}}
 حد أقصى شخصيتين في اللقطة، والأولى هي اللي بتتكلم.""", check)["shots"]
     return shots
 

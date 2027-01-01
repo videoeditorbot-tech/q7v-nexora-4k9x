@@ -228,6 +228,7 @@ def test_long_publish_day_is_respected(monkeypatch):
 def test_short_long_episode_is_rejected(world, monkeypatch):
     saved = []
     monkeypatch.setattr(run_pipeline, "save_state", lambda state: saved.append(state))
+    monkeypatch.setattr(run_pipeline, "MIN_SEC", 300)  # the tests otherwise run with a tiny minimum
 
     state = {
         "step": "MAKING",

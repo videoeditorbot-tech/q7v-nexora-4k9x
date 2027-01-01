@@ -430,12 +430,18 @@ def stage_layout(cue: dict, frame_no: int, presenter: bool) -> list:
         x = left + gap * (i + 0.5)
         y = middle + 5 * math.sin((frame_no - at) / FPS * 2 + i * 1.7) * p
         k = 1.0
-        if i % 3 == 0:  # drops in
+        motion = cue.get("motion", {}).get(name)
+        entrance = motion if motion in ("drop", "slide", "grow") else ("drop", "slide", "grow")[i % 3]
+        if entrance == "drop":
             y -= (1 - p) * H * 0.6
-        elif i % 3 == 1:  # slides in
+        elif entrance == "slide":
             x -= (1 - p) * W * 0.35
-        else:  # grows
+        else:
             k = 0.3 + 0.7 * p
+        if motion == "shake":  # a short rattle once it is there, fading out
+            since = (frame_no - max(at, cue["start"])) / FPS - 0.5
+            if 0 < since < 1:
+                x += 16 * math.sin(since * 38) * (1 - since)
         if merge is not None and frame_no >= merge:  # everything travels to one place
             q = ease((frame_no - merge) / max(1, result[0] - merge))
             x, y, k = x + (centre - x) * q, y + (middle - y) * q, k * (1 - 0.7 * q)

@@ -53,3 +53,47 @@ def test_objects_leave_when_the_subject_or_place_changes():
 def test_result_from_the_script_writer():
     cue = run(shot("دقيق ولبن وبيض وفي الآخر عيش", {"show": ["flour", "milk", "eggs"], "result": "bread"}))[0]
     assert cue["result"][1] == "bread" and cue["merge"] < cue["result"][0]
+
+
+INGREDIENTS = "هنجيب دقيق ولبن وبيض"
+
+
+def names(cue):
+    return [n for _, n in cue["items"]]
+
+
+def test_one_line_in_between_does_not_remove_the_objects():
+    cues = run(shot(INGREDIENTS), shot("خدوا بالكم كويس"), shot("ونقلبهم"))
+    assert all(names(c) == ["flour", "milk", "eggs"] for c in cues)
+
+
+def test_objects_come_back_after_a_line_of_dialogue():
+    cues = run(shot(INGREDIENTS), shot("منى قالت انا مبسوطة", {"layout": "people"}), shot("ونقلبهم"))
+    assert [names(c) for c in cues] == [["flour", "milk", "eggs"], [], ["flour", "milk", "eggs"]]
+
+
+def test_the_script_writer_can_clear_the_stage_for_good():
+    cues = run(shot(INGREDIENTS), shot("وخرجوا من المطبخ", {"keep": False}), shot("ونقلبهم"))
+    assert names(cues[2]) == []
+
+
+def test_objects_are_forgotten_after_a_long_silence():
+    other = shot("الدنيا كانت زحمة النهارده")
+    cues = run(shot(INGREDIENTS), other, other, other, shot("ونقلبهم"))
+    assert names(cues[-1]) == []
+
+
+def test_a_combining_line_keeps_the_previous_framing():
+    cues = run(shot(INGREDIENTS, {"layout": "full"}), shot("ونقلبهم مع بعض"))
+    assert cues[1]["layout"] == "full"
+
+
+def test_feelings_show_the_people_and_accidents_show_the_objects():
+    assert run(shot("منى زعلت على الدقيق واللبن"))[0]["layout"] == "people"
+    assert run(shot("الدقيق واللبن وقعوا على الأرض"))[0]["layout"] == "full"
+
+
+def test_movement_notes_reach_the_stage():
+    fx = d.clean_fx({"motion": {"eggs": "shake", "milk": "fly", "dragon": "drop"}}, "البيض", CAST, PROPS)
+    assert fx == {"motion": {"eggs": "shake"}}
+    assert run(shot(INGREDIENTS, fx))[0]["motion"] == {"eggs": "shake"}

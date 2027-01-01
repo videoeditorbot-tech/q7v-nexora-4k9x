@@ -56,7 +56,13 @@ _SPEECH = re.compile(r"(?<!\w)(?:و|ف)?(?:قال|قالت|قالوا|سال|س�
 # words that show the sentence is still about the things already on screen
 _STILL = re.compile(r"(?<!\w)(?:و|ف|ه|ب)?(?:نخلط|نقلب|نعجن|نسيب|نحط|ندخل|نصب|نغطي|نستني|يستوي|تستوي"
                     r"|الخليط|العجينه|المكونات|كلهم|دول)(?:ه|ها|هم)?(?!\w)")
+# the sentence is about how someone feels, so the faces matter more than the objects
+_FEELING = re.compile(r"(?<!\w)(?:و|ف)?(?:زعل|زعلت|زعلان|زعلانه|فرح|فرحت|فرحان|فرحانه|مبسوط|مبسوطه|خايف|خايفه|خاف|خافت"
+                      r"|اتفاجئ|اتفاجئت|مكسوف|مكسوفه|عيط|عيطت|ضحك|ضحكت|حضن|حضنت)(?!\w)")
+# something happens to the objects themselves, so they are the event
+_ACTION = re.compile(r"(?<!\w)(?:و|ف)?(?:وقع|وقعت|وقعوا|اتكسر|اتكسرت|اتدلق|اتدلقت|طار|طارت|اتبعتر|اتبعترت|اتحرق|اتحرقت)(?!\w)")
 LAYOUTS = ("people", "presenter", "full")
+MOTIONS = ("drop", "slide", "grow", "shake")  # the first three are entrances
 UNITS = ("جنيه", "نقطة", "نقطه")
 
 
@@ -82,6 +88,11 @@ def clean_fx(raw, text: str, cast: list, props) -> dict:
             out["show"] = show
     if isinstance(raw.get("result"), str) and raw["result"] in props:
         out["result"] = raw["result"]
+    motion = raw.get("motion")
+    if isinstance(motion, dict):
+        motion = {p: m for p, m in motion.items() if p in props and m in MOTIONS}
+        if motion:
+            out["motion"] = motion
     if isinstance(raw.get("keep"), bool):
         out["keep"] = raw["keep"]
     wait = raw.get("countdown")
@@ -150,11 +161,19 @@ def objects_in(said: str, available) -> list:
     return sorted((at, name) for name, at in best.items())
 
 
+def _refers_back(shot: dict, place: str) -> bool:
+    """True when this sentence is still about objects that were shown before it."""
+    keep = (shot.get("fx") or {}).get("keep")
+    said = " ".join(normal(shot["text"]).split())
+    return shot["bg"] == place and (keep if keep is not None else bool(_STILL.search(said) or _COMBINE.search(said)))
+
+
 def plan(shots: list, counts: list, available=()) -> list:
     """One entry per shot: countdown events, value changes and objects on the stage, all in scene frames."""
     out, start, stage, shown = [], 0, [], set()
-    held, place, before = 0, None, "presenter"  # what is on the stage, where, and how it was framed
-    for shot, count in zip(shots, counts):
+    # stage: objects still in play, even while a line of dialogue hides them. idle: shots since they were seen
+    held, idle, place, framing = 0, 0, None, "presenter"
+    for n, (shot, count) in enumerate(zip(shots, counts)):
         said = " ".join(normal(shot["text"]).split())
         cast = [name for name, _ in shot["chars"]]
 
@@ -192,7 +211,7 @@ def plan(shots: list, counts: list, available=()) -> list:
             named = [(heard.get(name, len(said) * i // len(fx["show"])), name)
                      for i, name in enumerate(fx["show"]) if name in available]
         if shot["bg"] != place:  # a new place starts with an empty stage
-            stage = []
+            stage, held, idle = [], 0, 0
         joins = _COMBINE.search(said)
         if fx.get("result") in available and not values:
             # what comes out is shown last, after the things it is made of
@@ -214,27 +233,37 @@ def plan(shots: list, counts: list, available=()) -> list:
         elif len(named) >= 2 or (named and stage):
             new = named
         # still talking about what is on screen, even though nothing new is named
-        still = bool(stage) and not new and not values and merge is None and (
-            fx["keep"] if "keep" in fx else bool(_STILL.search(said)) and held < 2)
-        if stage and not new and merge is None and not still:
+        quiet = bool(stage) and not new and not values and merge is None
+        still = quiet and (fx["keep"] if "keep" in fx else held < 2 and (
+            bool(_STILL.search(said))
+            # one line in between does not make them blink out when the next one goes back to them
+            or (idle == 0 and n + 1 < len(shots) and _refers_back(shots[n + 1], shot["bg"]))))
+        if quiet and fx.get("keep") is False:  # the story has moved on
             stage = []
+        visible = still or bool(new) or merge is not None
         items = list(stage)
         for at, name in new:
             if name not in [n for _, n in items]:
                 items.append((when(at), name))
         talk = bool(_SPEECH.search(said))
-        named_people = any(re.search(rf"(?<!\w)(?:و|ف|ل)?{n}(?!\w)", said) for ns in NAMES.values() for n in ns)
-        layout = fx.get("layout") or (before if still else None) or (
+        named_people = any(re.search(rf"(?<!\w)(?:و|ف|ل)?{name}(?!\w)", said) for ns in NAMES.values() for name in ns)
+        layout = fx.get("layout") or (framing if still else None) or (
+            "people" if _FEELING.search(said) and merge is None else
             "presenter" if talk or named_people else
-            "full" if merge is not None or len(items) >= 4 else "presenter")
-        demo = layout != "people" and (merge is not None or len(items) >= 2 or (still and bool(items)) or
-                                       (bool(items) and "show" in fx))
-        items = items[-5:] if demo else []
-        out.append({"start": start, "clock": sorted(clock), "values": sorted(values),
-                    "items": items, "merge": merge, "result": result, "layout": layout})
+            "full" if merge is not None or (items and _ACTION.search(said)) or len(items) >= 4 else "presenter")
+        demo = visible and layout != "people" and (merge is not None or len(items) >= 2 or (still and bool(items)) or
+                                                   (bool(items) and ("show" in fx or "motion" in fx)))
+        remembered, items = items[-5:], items[-5:] if demo else []
+        out.append({"start": start, "clock": sorted(clock), "values": sorted(values), "items": items,
+                    "merge": merge, "result": result, "layout": layout, "motion": fx.get("motion", {})})
         held = held + 1 if still else 0
-        stage = [(result[0], result[1])] if result else (items if demo else [])
-        place, before = shot["bg"], layout
+        idle = 0 if demo else idle + 1
+        if demo:
+            framing = layout  # only a framing that showed the objects is worth going back to
+        stage = [(result[0], result[1])] if result else remembered
+        if idle > 2:  # out of sight for too long: the subject has changed
+            stage = []
+        place = shot["bg"]
         start += count
     return out
 
