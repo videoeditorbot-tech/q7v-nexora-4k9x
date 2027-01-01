@@ -120,10 +120,15 @@ def card(lib: dict, bg_name: str, name: str, title: str, subtitle: str, cast: li
         "-pix_fmt", "yuv420p", "-r", "24", clip], stdin=subprocess.PIPE)
     for f in range(seconds * FPS):
         sec = f / FPS
-        frame = bg.resize((W, H), Image.Resampling.BILINEAR)
+        zoom = 1 + 0.05 * f / (seconds * FPS)  # the picture never freezes
+        bw, bh = bg.width / zoom, bg.height / zoom
+        frame = bg.resize((W, H), Image.Resampling.BILINEAR,
+                          box=((bg.width - bw) / 2, (bg.height - bh) / 2, (bg.width + bw) / 2, (bg.height + bh) / 2))
         rise = (1 - min(1.0, sec / 0.6)) ** 3
         for i, who in enumerate(cast[:2]):
             im = cutout(pick(lib, who, "happy", "idle"), person_height(who, 440))
+            breath = 1 + 0.008 * math.sin(sec * 2.4 + i * 2)
+            im = im.resize((im.width, round(im.height * breath)), Image.Resampling.BILINEAR)
             place(frame, im, W * (0.82, 0.18)[i] - im.width / 2,
                   H - im.height + 10 + rise * 400)
         place(frame, big, 60, 40 - rise * 300)
