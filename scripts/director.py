@@ -11,8 +11,9 @@ import re
 
 from props_words import TABLE, normal
 
-NAMES = {"baba": ("بابا",), "gedo": ("جدو", "جدي"), "mona": ("مني",), "mudir": ("المدير",),
-         "omar": ("عمر",), "salma": ("سلمي",), "teta": ("تيته", "تيتا"), "yassin": ("ياسين",)}
+# the names the script writer uses (storyboard_gen.NAMES), spelled as normal() leaves them
+NAMES = {"baba": ("احمد", "بابا"), "gedo": ("جدو", "جدي"), "mona": ("مني",), "mudir": ("سامي", "المدير"),
+         "omar": ("عمر",), "salma": ("ريم",), "teta": ("تيته", "تيتا"), "yassin": ("ياسين",)}
 FEMALE = {"mona", "salma", "teta"}
 ZERO_HIDDEN = True  # a value of exactly zero shows no label at all
 
@@ -49,6 +50,54 @@ _GOAL = re.compile(r"(?<!\w)(?:نعمل|هنعمل|تعمل|نجهز|هنجهز|
 
 
 _SPENT = re.compile(r"(?<!\w)(?:و|ف)?(?:صرف|صرفت|دفع|دفعت|خسر|خسرت|ضاع|ضاعت|ادي|ادت|سلف|سلفت|كسب|كسبت)")
+
+
+_SPEECH = re.compile(r"(?<!\w)(?:و|ف)?(?:قال|قالت|قالوا|سال|سالت|رد|ردت|بيقول|بتقول)(?!\w)")
+# words that show the sentence is still about the things already on screen
+_STILL = re.compile(r"(?<!\w)(?:و|ف|ه|ب)?(?:نخلط|نقلب|نعجن|نسيب|نحط|ندخل|نصب|نغطي|نستني|يستوي|تستوي"
+                    r"|الخليط|العجينه|المكونات|كلهم|دول)(?:ه|ها|هم)?(?!\w)")
+LAYOUTS = ("people", "presenter", "full")
+UNITS = ("جنيه", "نقطة", "نقطه")
+
+
+def spoken_numbers(said: str) -> dict:
+    """number -> where it is first said."""
+    found = {}
+    for m in re.finditer(rf"(?<!\w)(?:و|ب|ل)?(?P<n>{_NUMBER})", said):
+        found.setdefault(number(m["n"]), m.start("n"))
+    return found
+
+
+def clean_fx(raw, text: str, cast: list, props) -> dict:
+    """Keep only the parts of the model's picture notes that the sentence itself supports."""
+    if not isinstance(raw, dict):
+        return {}
+    said, out = " ".join(normal(text).split()), {}
+    if raw.get("layout") in LAYOUTS:
+        out["layout"] = raw["layout"]
+    show = raw.get("show")
+    if isinstance(show, list):
+        show = list(dict.fromkeys(p for p in show if isinstance(p, str) and p in props))[:5]
+        if show:
+            out["show"] = show
+    if isinstance(raw.get("result"), str) and raw["result"] in props:
+        out["result"] = raw["result"]
+    if isinstance(raw.get("keep"), bool):
+        out["keep"] = raw["keep"]
+    wait = raw.get("countdown")
+    if type(wait) is int and any(_seconds(m) == wait for m in re.finditer(_AMOUNT, said)):
+        out["countdown"] = wait
+    values = raw.get("values")
+    if isinstance(values, dict):
+        numbers = spoken_numbers(said)
+        nothing = re.search(rf"{_NOTHING}|مبقاش|معهوش|معهاش|معندوش|معندهاش|خلصت", said)
+        values = {who: n for who, n in values.items()
+                  if who in cast and type(n) is int and (n in numbers if n else bool(nothing or 0 in numbers))}
+        if values:
+            out["values"] = values
+            if raw.get("unit") in UNITS:
+                out["unit"] = raw["unit"]
+    return out
 
 
 def number(text: str) -> int:
@@ -104,6 +153,7 @@ def objects_in(said: str, available) -> list:
 def plan(shots: list, counts: list, available=()) -> list:
     """One entry per shot: countdown events, value changes and objects on the stage, all in scene frames."""
     out, start, stage, shown = [], 0, [], set()
+    held, place, before = 0, None, "presenter"  # what is on the stage, where, and how it was framed
     for shot, count in zip(shots, counts):
         said = " ".join(normal(shot["text"]).split())
         cast = [name for name, _ in shot["chars"]]
@@ -119,10 +169,16 @@ def plan(shots: list, counts: list, available=()) -> list:
             clock += [(when(m.start()), kind, 0) for m in rx.finditer(said)]
         values = [(when(at), who, n, unit) for at, who, n, unit in values_in(said, cast)]
         fx = shot.get("fx") or {}
-        if "countdown" in fx:
-            clock = [(start, "set", int(fx["countdown"]))]
+        if "countdown" in fx and not any(k == "set" and v == fx["countdown"] for _, k, v in clock):
+            at = next((m.start() for m in re.finditer(_AMOUNT, said) if _seconds(m) == fx["countdown"]), 0)
+            clock = [e for e in clock if e[1] != "set"] + [(when(at), "set", int(fx["countdown"]))]
         if "values" in fx:
-            values = [(start, who, n, fx.get("unit", "")) for who, n in fx["values"].items()]
+            # the model says whose money it is; the words say when to show it
+            numbers, merged = spoken_numbers(said), {who: (at, who, n, unit) for at, who, n, unit in values}
+            for who, n in fx["values"].items():
+                if who not in merged or merged[who][2] != n:
+                    merged[who] = (when(numbers.get(n, 0)), who, n, fx.get("unit", "") if n else "")
+            values = list(merged.values())
 
         stated = {who for _, who, _, _ in values}
         spent = _SPENT.search(said)
@@ -131,7 +187,20 @@ def plan(shots: list, counts: list, available=()) -> list:
         shown = (shown | stated) - ({who for _, who, _, _ in values} - stated)
 
         named = [] if values else objects_in(said, available)
+        if "show" in fx and not values:  # the model chose the drawings; the words still set the timing
+            heard = {name: at for at, name in objects_in(said, fx["show"])}
+            named = [(heard.get(name, len(said) * i // len(fx["show"])), name)
+                     for i, name in enumerate(fx["show"]) if name in available]
+        if shot["bg"] != place:  # a new place starts with an empty stage
+            stage = []
         joins = _COMBINE.search(said)
+        if fx.get("result") in available and not values:
+            # what comes out is shown last, after the things it is made of
+            at = dict((name, at) for at, name in objects_in(said, [fx["result"]])).get(fx["result"], len(said) - 1)
+            named = [(a, n) for a, n in named if n != fx["result"]]
+            cut = joins.start() if joins else max([a for a, _ in named], default=0) + 1
+            named = [(min(a, cut), n) for a, n in named] + [(max(at, cut + 1), fx["result"])]
+            joins = joins or re.compile("").match(said, min(cut, len(said)))
         merge, result, new = None, None, []
         if joins:  # what is named after the verb is what comes out of it
             after = [(at, name) for at, name in named if at > joins.start()]
@@ -144,15 +213,28 @@ def plan(shots: list, counts: list, available=()) -> list:
                 new = named
         elif len(named) >= 2 or (named and stage):
             new = named
+        # still talking about what is on screen, even though nothing new is named
+        still = bool(stage) and not new and not values and merge is None and (
+            fx["keep"] if "keep" in fx else bool(_STILL.search(said)) and held < 2)
+        if stage and not new and merge is None and not still:
+            stage = []
         items = list(stage)
         for at, name in new:
             if name not in [n for _, n in items]:
                 items.append((when(at), name))
-        demo = merge is not None or len(items) >= 2
+        talk = bool(_SPEECH.search(said))
+        named_people = any(re.search(rf"(?<!\w)(?:و|ف|ل)?{n}(?!\w)", said) for ns in NAMES.values() for n in ns)
+        layout = fx.get("layout") or (before if still else None) or (
+            "presenter" if talk or named_people else
+            "full" if merge is not None or len(items) >= 4 else "presenter")
+        demo = layout != "people" and (merge is not None or len(items) >= 2 or (still and bool(items)) or
+                                       (bool(items) and "show" in fx))
         items = items[-5:] if demo else []
         out.append({"start": start, "clock": sorted(clock), "values": sorted(values),
-                    "items": items, "merge": merge, "result": result})
-        stage = [(result[0], result[1])] if result else (items if demo and new else [])
+                    "items": items, "merge": merge, "result": result, "layout": layout})
+        held = held + 1 if still else 0
+        stage = [(result[0], result[1])] if result else (items if demo else [])
+        place, before = shot["bg"], layout
         start += count
     return out
 
