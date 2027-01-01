@@ -6,6 +6,7 @@ import re
 
 from guidance import guidance
 from config import ASSETS_DIR, CHANNEL_THEME, EPISODE_TOPIC, MIN_MINUTES
+from director import clean_fx
 from gemini import QuotaExhausted, ask_json
 from guard import good_image
 from props_words import prop_for
@@ -117,6 +118,15 @@ INTRO_WORDS = ("أهلا", "أهلاً", "مرحبا", "السلام عليكم"
 HOOK_WORDS = 14  # about five seconds of narration
 
 
+# what the picture should do for a sentence; every part is optional and checked against the words
+FX_RULES = """إخراج الصورة (حقل fx اختياري، اكتبه بس لما الجملة محتاجاه):
+layout: "people" لو الجملة حوار أو مشاعر، "presenter" لو شخصية بتشرح حاجات، "full" لو الحاجات نفسها هي الحدث.
+show: أسامي الرسومات (من objects) اللي بتتقال في الجملة، بترتيب ذكرها. result: الرسمة اللي بتنتج منهم.
+keep: true لو نفس الحاجات اللي على الشاشة لسه بنتكلم عنها. countdown: الوقت المتبقي بالثواني لو اتقال في الجملة.
+values: رصيد كل شخصية لو اتقال في الجملة، مثلاً {"mona": 50}، و unit: "جنيه" أو "نقطة".
+ممنوع أي رقم مش مكتوب في الجملة نفسها."""
+
+
 def weak_opening(text: str) -> bool:
     first = re.split(r"[.!؟?…]", text.strip())[0]
     return any(first.startswith(w) for w in INTRO_WORDS) or len(first.split()) > HOOK_WORDS
@@ -167,7 +177,7 @@ def make_outline(history: list, lib: dict, series: str = "", previous: list = ()
 {CLARITY}
 أسلوب الحلقة "{style}": {how}
 السلسلة "{SERIES[series]['name']}": {SERIES[series]['how']}{f" (لازم {NAMES[needs]} يكون من الشخصيات)" if needs else ""}
-بناء الحلقة: أول المشاهد يوضح الصراع، النص أحداث بتكبر وفيها مفاجأتين على الأقل، قبل الآخر كشف السبب، والآخر حل مُرضي.
+بناء الحلقة: أول المشاهد يوضح الصراع، النص أحداث بتكبر وفيها مفاجأتين على الأقل، قبل الآخر كشف السبب، والآخر حل مُرضٍ.
 المفاجآت لازم تكون منطقية ومتمهد لها. ممنوع مشاهد حشو لمجرد التطويل.
 hook: أول جملة في الحلقة، أقل من {HOOK_WORDS} كلمة، فيها المشكلة نفسها. promise: العنوان بيوعد المشاهد بإيه، والنهاية لازم تحققه.
 chapters: عنوان قصير (2 لـ 4 كلمات) لكل مشهد من غير حرق المفاجآت.
@@ -223,7 +233,11 @@ def write_scene(outline: dict, k: int, lib: dict, earlier: list, later: list = (
             strangers = wrong_names(text, cast)
             if strangers:
                 raise ValueError(f"names outside the cast: {strangers}")
-            shots.append({"text": text, "bg": bg, "chars": chars, "prop": prop_for(text, lib["props"])})
+            shot = {"text": text, "bg": bg, "chars": chars, "prop": prop_for(text, lib["props"])}
+            fx = clean_fx(item.get("fx"), text, list(cast), lib["props"])
+            if fx:
+                shot["fx"] = fx
+            shots.append(shot)
         shots = drop_repeats(shots, [*earlier, *later])  # count only what will really be said
         if sum(bool(FUSHA.search(x["text"])) for x in shots) > 3:
             raise ValueError("write in Egyptian colloquial, not formal Arabic")
@@ -256,8 +270,10 @@ chars ممنوع تبقى فاضية، و name لازم يكون الاسم ال
 الشخصيات وأساميها: {names}
 characters(name: poses)={cast}
 backgrounds={list(lib['backgrounds'])}
+objects={sorted(lib['props'])}
 المكان مايتغيرش إلا لو الأحداث راحت مكان تاني.
-ارجع JSON: {{"shots":[{{"text": str, "bg": str, "chars": [{{"name": str, "pose": str}}]}}]}}
+{FX_RULES}
+ارجع JSON: {{"shots":[{{"text": str, "bg": str, "chars": [{{"name": str, "pose": str}}], "fx": {{"layout": str, "show": [str], "result": str, "keep": bool, "countdown": int, "values": {{}}, "unit": str}}}}]}}
 حد أقصى شخصيتين في اللقطة، والأولى هي اللي بتتكلم.""", check)["shots"]
     return shots
 
@@ -331,6 +347,7 @@ def edit_episode(scenes: list, lib: dict, cast: list) -> None:
         return
     for i, text in result["fix"].items():
         lines[i]["text"], lines[i]["prop"] = text, prop_for(text, lib["props"])
+        lines[i].pop("fx", None)  # it was written for the old sentence
     total, doomed = word_count(lines), set()
     for i in sorted(result["delete"]):  # never cut the story below the minimum length
         size = len(lines[i]["text"].split())

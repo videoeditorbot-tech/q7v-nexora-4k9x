@@ -461,7 +461,7 @@ def draw_shot(shot, lib, levels, start, count, index, style="", label=None, befo
     values = [v for c in cues for v in c["values"]]
     demo = bool(cue and cue["items"])
     if demo:  # give the explanation the room: one presenter at the side, or none
-        keep = shot["chars"][:1] if len(cue["items"]) <= 3 else []
+        keep = shot["chars"][:1] if cue["layout"] == "presenter" else []
         shot = {**shot, "chars": keep, "prop": None}
         seats = {name: 0.84 for name, _ in keep}
         kind = "hold"
@@ -551,7 +551,8 @@ def draw_shot(shot, lib, levels, start, count, index, style="", label=None, befo
         if demo:
             for name, x, y, k in stage_layout(cue, now, bool(shot["chars"])):
                 item = cutout(lib["props"][name], round(230 * big))
-                k *= min(1.0, 250 * big / item.width)
+                room = W * (0.6 if shot["chars"] else 0.88) / max(1, len(cue["items"]))  # no overlapping
+                k *= min(1.0, min(250, room * 0.92) * big / item.width)
                 item = item.resize((max(1, round(item.width * k)), max(1, round(item.height * k))),
                                    Image.Resampling.BILINEAR)
                 stamp(layer, item, x * big - item.width / 2, y * big - item.height / 2)
